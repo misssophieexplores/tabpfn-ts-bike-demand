@@ -27,7 +27,7 @@ sys.path.insert(0, str(Path(__file__).parent))
 from run_experiments import ForecastingExperiment, load_and_prepare_data, build_models, compute_and_log_comparative_metrics  # noqa: F401 (main.py may import it from here)
 
 
-def main(config=None, no_confirm=False):
+def main(config=None, no_confirm=False, model_keys=None):
     """Main execution for weather degradation baseline.
 
     Parameters
@@ -38,6 +38,9 @@ def main(config=None, no_confirm=False):
     no_confirm : bool, optional
         Skip the interactive confirmation prompt. Set to True when called
         programmatically from main.py so cluster jobs don't hang.
+    model_keys : list of str, optional
+        Only these models (keys of run_experiments.MODEL_KEYS), e.g. the Kumo
+        models. None = the default 12 variants.
     """
 
     if config is None:
@@ -56,13 +59,18 @@ def main(config=None, no_confirm=False):
 
     # All models, with the tuned parameters from the params files in the city
     # config (same construction as run_experiments.main() and the tests)
-    all_models = build_models(config)
+    all_models = build_models(config, model_keys)
 
     # Scenarios to run: clean_only (7 degradable vars + holiday + season, no
     # degradation), then every degraded scenario in config.degradation_scales:
     # by default only 'degraded' (calibrated error; sensitivity scenarios
     # such as degraded_x150 only if added to degradation_scales)
     scenarios = ["clean_only"] + list(config.degradation_scales)
+    if config.only_scenarios:          # ONLY_SCENARIOS (e.g. the expanding-window sensitivity)
+        unknown = [s for s in config.only_scenarios if s not in scenarios]
+        if unknown:
+            raise ValueError(f"ONLY_SCENARIOS: unknown scenarios {unknown}; available {scenarios}")
+        scenarios = [s for s in scenarios if s in config.only_scenarios]
     # "all_weather" is not run (optional: can reuse existing baseline results)
     
     # Confirm before starting (skipped when called programmatically)
@@ -156,20 +164,11 @@ if __name__ == "__main__":
     )
     parser.add_argument(
         "--city",
-        choices=["seoul", "washington", "london"],
+        choices=__import__("cities").ALL_CITY_NAMES,
         required=True,
         help="City dataset to run (required).",
     )
     args = parser.parse_args()
 
-    from config_seoul import get_config as seoul_config
-    from config_washington import get_config as washington_config
-    from config_london import get_config as london_config
-
-    city_configs = {
-        "seoul":      seoul_config,
-        "washington": washington_config,
-        "london":     london_config,
-    }
-
-    main(config=city_configs[args.city]())
+    from cities import get_config
+    main(config=get_config(args.city))

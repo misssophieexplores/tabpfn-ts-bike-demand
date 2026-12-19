@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """
 check_seoul_winter_split.py - evidence for the Seoul winter precipitation
-treatment in build_nwp_calibration.py (3 Oct 2026).
+treatment in build_nwp_calibration.py.
 
 1. Format of the station's winter amounts (NOAA ISD 47108, routine full-hour
    SYNOPs FM-12, 2024+): are the November-March amounts 3-hour totals at 00,

@@ -1,16 +1,18 @@
 # Visual Crossing licence: raw visibility values may not be redistributed.
-# Rebuild these two files locally, see data/README_WEATHER.md.
-data/LondonBikeData.csv
-data/WashingtonBikeData.csv
+# The data files here have no visibility_km column; data/provenance/recent/build_recent_data.py adds it
+# with your own key (VISUALCROSSING_KEY). Its downloads stay outside git:
+data/provenance/recent/raw/
 
 .env
-__pycache__
+.venv/
+.tabpfn35_venv/
+.tabpfn3_venv/
+__pycache__/
+*.pyc
 wandb/
-forecasting/testing/wandb
-forecasting/testing/weather_partial_test
+lightning_logs/
 *.ckpt
 .lr_find_*
-lightning_logs
-results/results_master_t*
-results/detailed_results_master_t*
-checkpoint_*_t*
+logs/
+checkpoint_*
+.DS_Store

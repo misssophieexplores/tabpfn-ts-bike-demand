@@ -1,0 +1,19 @@
+{
+  "design": "y25",
+  "drawn_utc": "2026-11-30T15:58:06+00:00",
+  "method": "repetition 0: fixed 42 (main results); others: secrets.randbelow (operating-system randomness)",
+  "repetitions": {
+    "0": {
+      "model_seed": 42,
+      "weather_seed": 42
+    },
+    "1": {
+      "model_seed": 928485165,
+      "weather_seed": 1106911446
+    },
+    "2": {
+      "model_seed": 2103928908,
+      "weather_seed": 1145620942
+    }
+  }
+}

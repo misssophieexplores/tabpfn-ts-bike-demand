@@ -36,16 +36,18 @@ import json
 import math
 import os
 import re
+import sys
 from collections import defaultdict
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))  # forecasting/
+from cities import ALL_CITIES as _REGISTRY  # noqa: E402
 
 import numpy as np
 import pandas as pd
 
-CITIES = {
-    "seoul": dict(lat=37.5714, lon=126.9658, isd="47108099999"),
-    "london": dict(lat=51.4790, lon=-0.4490, isd="03772099999"),
-    "washington": dict(lat=38.8483, lon=-77.0342, isd="72405013743"),
-}
+# cities from forecasting/cities.py; --cities selects some of them
+CITIES = {c: dict(lat=r["station"]["lat"], lon=r["station"]["lon"], isd=r["station"]["isd"])
+          for c, r in _REGISTRY.items()}
 VARS = ["temperature_2m", "relative_humidity_2m", "wind_speed_10m",
         "shortwave_radiation", "precipitation", "visibility"]
 INSTANT = ["temperature_2m", "relative_humidity_2m", "wind_speed_10m", "visibility"]
@@ -56,8 +58,8 @@ ISD_OK_QC = set("014569ACIMPRU")          # accepted ISD quality codes
 # Stations whose routine SYNOP reports (FM-12) carry the precipitation group
 # needed for an hourly wet/dry series and omit it in dry reports. Seoul's KMA
 # precipitation changes reporting format seasonally: April-October is hourly;
-# November-March the values at 00/03/.../21 KST are 3-hour totals (checked 3
-# Oct 2026 on the 2024-25 SYNOPs: all 82 positive winter amounts sit at those
+# November-March the values at 00/03/.../21 KST are 3-hour totals (checked on
+# the 2024-25 SYNOPs: all 82 positive winter amounts sit at those
 # hours, and their sums equal the station's 24-h totals). load_isd() splits
 # those winter totals evenly over their three covered hours, matching the v7
 # Seoul bike data; the forecast is split the same way where it is compared
@@ -851,7 +853,12 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--data", required=True, help="unzipped nwp_extracts folder")
     ap.add_argument("--out", default="results")
+    ap.add_argument("--cities", nargs="+", default=list(CITIES), choices=list(CITIES),
+                    help="only these cities (default: all in forecasting/cities.py)")
     a = ap.parse_args()
+    for city in list(CITIES):
+        if city not in a.cities:
+            del CITIES[city]
     os.makedirs(a.out, exist_ok=True)
     C = Collector()
 

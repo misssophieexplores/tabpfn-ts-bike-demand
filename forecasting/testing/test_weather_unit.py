@@ -21,8 +21,7 @@ from weather.weather_degradation import (
 )
 from weather.weather_processor import WeatherProcessor
 
-# Noise-magnitude sensitivity scenarios: not in the default config since
-# 2 Oct 2026, but the mechanism stays available and tested.
+# Noise-magnitude sensitivity scenarios: not in the default config, but the mechanism stays available and tested.
 SENSITIVITY_SCALES = {"degraded": 1.0, "degraded_x050": 0.5, "degraded_x150": 1.5}
 
 
@@ -370,13 +369,13 @@ class TestWeatherDegradation:
     # Noise-magnitude sensitivity (degraded scenarios with noise_scale)
     # ------------------------------------------------------------------
     def test_degraded_scenarios_in_config(self):
-        """'degraded' is the calibrated model (1.0) and, since 2 Oct 2026, the
-        only degraded scenario by default (no sensitivity runs); every
-        degraded scenario is in weather_scenarios and recognised by
-        is_degraded()."""
+        """'degraded' is the calibrated model (1.0); v8 adds the ablations
+        1.5 x and 2 x; every degraded scenario is in weather_scenarios and
+        recognised by is_degraded()."""
         config = ForecastConfig()
-        assert config.degradation_scales == {'degraded': 1.0}
-        assert config.weather_scenarios == ['all_weather', 'clean_only', 'degraded']
+        assert config.degradation_scales == {'degraded': 1.0, 'degraded_x150': 1.5, 'degraded_x200': 2.0}
+        assert config.weather_scenarios == ['all_weather', 'clean_only', 'degraded',
+                                            'degraded_x150', 'degraded_x200']
         for scenario in config.degradation_scales:
             assert config.is_degraded(scenario)
             assert scenario in config.weather_scenarios
@@ -441,8 +440,8 @@ class TestWeatherDegradation:
 
     def test_no_phase_correction_snow_depth_persistence(self):
         """London/Washington column names: precipitation stays in the
-        precipitation column at any temperature (no rain/snow phase correction
-        since 2 Oct 2026); snow depth is the value of the last training hour in
+        precipitation column at any temperature (no rain/snow phase
+        correction); snow depth is the value of the last training hour in
         every test hour, whatever the test window's own snow depth."""
         config = ForecastConfig()
         config.dataset_name = "test"
@@ -495,11 +494,15 @@ CITY_MODULES = {"seoul": "config_seoul", "london": "config_london", "washington"
 
 
 def _city_config(city):
-    return importlib.import_module(CITY_MODULES[city]).get_config()
+    config = importlib.import_module(CITY_MODULES[city]).get_config()
+    calib = Path(__file__).resolve().parent.parent / str(config.nwp_calibration_file)
+    if not calib.exists():   # the Seoul calibration of the 2011-2018 data is not in the public repository
+        pytest.skip(f"{calib.name} not in the repository")
+    return config
 
 
 def _precip_col(config):
-    """The city's total-precipitation column (exactly one since 2 Oct 2026)."""
+    """The city's total-precipitation column (exactly one)."""
     cols = [c for c, t in config.weather_degradation_mapping.items() if t == "precipitation"]
     assert len(cols) == 1, cols
     return cols[0]
@@ -1081,7 +1084,7 @@ class TestMeasuredNWPModel:
                 assert e.mean() < -0.5
 
     def test_snow_depth_persistence_all_cities(self):
-        """Since 2 Oct 2026 every city has one total-precipitation column (mm)
+        """Every city has one total-precipitation column (mm)
         and one snow-depth column (cm), both covariates. Snow depth gets the
         value of the last training hour in every test hour; it is not
         precipitation (not in the wet-hour share, the rain cap or the event

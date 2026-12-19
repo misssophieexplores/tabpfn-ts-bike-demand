@@ -6,6 +6,27 @@ from typing import Optional
 import numpy as np
 import pandas as pd
 
+# Holiday + season variants (not part of this paper): covariates = holiday and
+# season only, no weather. Model name = name of the weather variant + HOLSEASON_NAME_SUFFIX
+# (e.g. "TabPFN_HolSeason"), model key + HOLSEASON_KEY_SUFFIX (e.g. "tabpfn_holseason"),
+# tuning scenario HOLSEASON_SCENARIO (tune_xgboost.py / tune_xgboost_ts.py --scenario).
+HOLSEASON_NAME_SUFFIX = "_HolSeason"
+HOLSEASON_KEY_SUFFIX = "_holseason"
+HOLSEASON_SCENARIO = "holiday_season"
+# Weather-only variants (revision): the weather covariates WITHOUT holiday and
+# season; degraded like the full variants. Model name = weather variant + WEATHERONLY_NAME_SUFFIX
+# (e.g. "XGBoost_WeatherOnly"), key + WEATHERONLY_KEY_SUFFIX, tuning scenario WEATHERONLY_SCENARIO.
+WEATHERONLY_NAME_SUFFIX = "_WeatherOnly"
+WEATHERONLY_KEY_SUFFIX = "_weatheronly"
+WEATHERONLY_SCENARIO = "weather_only"
+
+
+def uses_weather(model) -> bool:
+    """True if the model gets weather covariates, i.e. its degraded-scenario run
+    differs from clean_only. False for models without covariates and for the
+    holiday + season variants (holiday and season are never degraded)."""
+    return bool(model.use_covariates) and not getattr(model, "holiday_season_only", False)
+
 
 class BaseForecaster(ABC):
     """
@@ -18,6 +39,15 @@ class BaseForecaster(ABC):
     # models that fit each fold from scratch (SARIMAX); False runs the folds
     # one after another.
     parallel_folds = False
+
+    # True (with use_covariates=True): the covariates are holiday + season only, in
+    # every scenario (fold_runner.prepare_fold_inputs). The degraded scenarios are
+    # skipped, as for models without covariates (see uses_weather()).
+    holiday_season_only = False
+
+    # True (with use_covariates=True): the weather covariates only, without holiday and season
+    # (fold_runner.prepare_fold_inputs); the degraded scenarios run as for the full variant.
+    weather_only = False
 
     def __init__(self, name: str, use_covariates: bool = False, use_time_features: bool = False):
         """

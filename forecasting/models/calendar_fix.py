@@ -1,6 +1,5 @@
 """
-Corrected TabPFN-TS calendar features, used by TabPFN and TabPFN_NoWeather
-(models/tabpfn_pipeline_model.py).
+Corrected TabPFN-TS calendar features (the "_CalFix" models).
 
 tabpfn-time-series (1.0.9 used here, unchanged up to 1.4.0) encodes every calendar
 index in CalendarFeature.generate as sin/cos(2*pi*index / (period - 1)). The indices

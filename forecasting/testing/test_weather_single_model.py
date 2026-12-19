@@ -12,6 +12,7 @@ Usage:
   python forecasting/testing/test_weather_single_model.py --city seoul --model arima --scenario clean_only
   python forecasting/testing/test_weather_single_model.py --city seoul --model prophet --scenario clean_only
   python forecasting/testing/test_weather_single_model.py --city seoul --model neuralprophet --scenario degraded
+  python forecasting/testing/test_weather_single_model.py --city seoul --model timesfm_noweather --scenario clean_only
 
 Tests the first --folds folds (default 3) of the evaluation period at the
 shortest horizon (quick validation).

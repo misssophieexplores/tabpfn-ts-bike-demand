@@ -25,8 +25,8 @@ DEGRADATION_MODELS = ("nwp_measured", "literature")
 def city_seed_term(dataset_name):
     """City part of the degradation seed (measured model): 10,000,000 x
     (CRC32 of the dataset name mod 1000), so the cities draw different random
-    numbers for the same horizon and fold (seoul 782, london 181,
-    washington 182). 0 if no name."""
+    numbers for the same horizon and fold (seoul_2024_2025 896,
+    london_2024_2025 724, washington_2024_2025 437). 0 if no name."""
     if not dataset_name:
         return 0
     return 10_000_000 * (zlib.crc32(str(dataset_name).encode()) % 1000)
@@ -128,7 +128,26 @@ class WeatherProcessor:
                 f"Unknown scenario: {scenario}. "
                 f"Must be one of: {self.config.weather_scenarios}"
             )
-    
+
+    def get_holiday_season_columns(self) -> List[str]:
+        """
+        Covariates of the holiday + season variants (models with
+        holiday_season_only, not part of this paper): [holiday_col, season_col], the same two
+        columns, in the same order, as at the end of the clean_only columns.
+        Needs config.weather_covariates after load_and_prepare_data() (which
+        appends holiday and season). Raises if either column is missing, so the
+        setting cannot silently shrink to one column.
+        """
+        cols = [c for c in (self.config.holiday_col, self.config.season_col)
+                if c and c in self.config.weather_covariates]
+        if len(cols) != 2:
+            raise ValueError(
+                f"holiday + season variant: expected holiday_col {self.config.holiday_col!r} and "
+                f"season_col {self.config.season_col!r} in config.weather_covariates, found {cols}. "
+                f"Load the data with load_and_prepare_data() first."
+            )
+        return cols
+
     def prepare_weather_data(
         self,
         df: pd.DataFrame,
@@ -206,8 +225,10 @@ class WeatherProcessor:
         # Degradation parameters (solar cap, wet-hour share) come from the clean training fold,
         # which is always prepared before the test fold.
         if degraded and split == "train":
+            # Last n_train_samples hours only: identical to the rolling runs also
+            # with an expanding training window (config.train_window).
             self.degradation_params = prepare_degradation_parameters(
-                weather_df,
+                weather_df.iloc[-getattr(self.config, "scale_hours", self.config.n_train_samples):],
                 self.config.weather_degradation_mapping
             )
 
@@ -329,7 +350,7 @@ class WeatherProcessor:
                 raise ValueError("config.nwp_calibration_file is not set for this city")
             model = load_error_model(self.config.nwp_calibration_file)
             times_utc = to_utc(timestamps, self.config.timezone)
-            # different random numbers per city (since 2 Oct 2026)
+            # different random numbers per city
             horizon_seed += city_seed_term(self.config.dataset_name)
             df_degraded, info = model.degrade(
                 df,
@@ -348,6 +369,7 @@ class WeatherProcessor:
                 rain_frequency_unbiased=self.config.nwp_rain_frequency_unbiased,
                 rain_amount_unbiased=self.config.nwp_rain_amount_unbiased,
                 mean_preserving_caps=self.config.nwp_mean_preserving_caps,
+                past_runs_only=getattr(self.config, "nwp_past_runs_only", False),
             )
             self.last_degradation_info = info
             return df_degraded

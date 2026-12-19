@@ -1,0 +1,346 @@
+{
+ "city": "seoul_2024_2025",
+ "n_runs_total": 1949,
+ "tqw_reference": "Open-Meteo archive era5_seamless (ERA5-Land T/RH + ERA5), nearest grid cell",
+ "tqw_runs_complete_1_192h": 1943,
+ "tqw_check_24h": {
+  "temperature": {
+   "bias": 0.334,
+   "sd": 1.238
+  },
+  "humidity": {
+   "bias": -4.453,
+   "sd": 8.616
+  },
+  "wind_speed": {
+   "bias": -0.307,
+   "sd": 0.738
+  }
+ },
+ "solar": {
+  "reference": "Open-Meteo archive era5_seamless (ERA5-Land T/RH + ERA5), nearest grid cell",
+  "phi": 0.712,
+  "n_pairs": 69060,
+  "bias_rel_24h": 0.026,
+  "sd_rel_24h": 0.256,
+  "relmae_measured_24h": 0.196
+ },
+ "precipitation": {
+  "reference": "Open-Meteo archive era5_seamless (ERA5-Land T/RH + ERA5), nearest grid cell",
+  "wet_threshold_mm": 0.1,
+  "intensity_classes_mm": [
+   "wet and <1",
+   ">=1"
+  ],
+  "intensity_min_pooled_counts_year_round": [
+   2892,
+   1071
+  ],
+  "intensity_wet_share_year_round": [
+   0.732,
+   0.268
+  ],
+  "intensity_miss_24h": [
+   0.389,
+   0.113
+  ],
+  "intensity_miss_168h": [
+   0.622,
+   0.541
+  ],
+  "intensity_seasonal": {
+   "window_days": [
+    [
+     45,
+     105
+    ],
+    [
+     30,
+     90
+    ],
+    [
+     30,
+     75
+    ],
+    [
+     30,
+     45
+    ],
+    [
+     30,
+     45
+    ],
+    [
+     30,
+     30
+    ],
+    [
+     30,
+     30
+    ],
+    [
+     30,
+     30
+    ],
+    [
+     30,
+     30
+    ],
+    [
+     30,
+     45
+    ],
+    [
+     30,
+     60
+    ],
+    [
+     30,
+     90
+    ]
+   ],
+   "min_pooled_wet": [
+    [
+     266,
+     257
+    ],
+    [
+     210,
+     217
+    ],
+    [
+     281,
+     220
+    ],
+    [
+     406,
+     216
+    ],
+    [
+     380,
+     266
+    ],
+    [
+     606,
+     263
+    ],
+    [
+     985,
+     447
+    ],
+    [
+     1041,
+     412
+    ],
+    [
+     735,
+     313
+    ],
+    [
+     425,
+     288
+    ],
+    [
+     291,
+     228
+    ],
+    [
+     221,
+     248
+    ]
+   ],
+   "miss_24h": [
+    [
+     0.443,
+     0.064
+    ],
+    [
+     0.375,
+     0.051
+    ],
+    [
+     0.415,
+     0.058
+    ],
+    [
+     0.366,
+     0.059
+    ],
+    [
+     0.389,
+     0.107
+    ],
+    [
+     0.372,
+     0.153
+    ],
+    [
+     0.318,
+     0.135
+    ],
+    [
+     0.34,
+     0.109
+    ],
+    [
+     0.398,
+     0.112
+    ],
+    [
+     0.483,
+     0.11
+    ],
+    [
+     0.522,
+     0.112
+    ],
+    [
+     0.528,
+     0.103
+    ]
+   ]
+  },
+  "n_hours": 373762,
+  "runs_used": 1948,
+  "min_pooled_counts_year_round": {
+   "min_wet": 3963,
+   "min_fc_wet": 3938,
+   "min_hits": 2814
+  },
+  "seasonal": {
+   "window_days": [
+    45,
+    30,
+    30,
+    30,
+    30,
+    30,
+    30,
+    30,
+    30,
+    30,
+    30,
+    30
+   ],
+   "miss_24h": [
+    0.406,
+    0.338,
+    0.329,
+    0.28,
+    0.31,
+    0.306,
+    0.261,
+    0.276,
+    0.312,
+    0.375,
+    0.451,
+    0.469
+   ],
+   "far_24h": [
+    0.235,
+    0.217,
+    0.252,
+    0.237,
+    0.29,
+    0.329,
+    0.283,
+    0.262,
+    0.263,
+    0.271,
+    0.289,
+    0.295
+   ],
+   "min_pooled_counts": [
+    {
+     "min_wet": 286,
+     "min_fc_wet": 253,
+     "min_hits": 182
+    },
+    {
+     "min_wet": 233,
+     "min_fc_wet": 206,
+     "min_hits": 140
+    },
+    {
+     "min_wet": 358,
+     "min_fc_wet": 327,
+     "min_hits": 221
+    },
+    {
+     "min_wet": 554,
+     "min_fc_wet": 527,
+     "min_hits": 362
+    },
+    {
+     "min_wet": 524,
+     "min_fc_wet": 532,
+     "min_hits": 320
+    },
+    {
+     "min_wet": 869,
+     "min_fc_wet": 956,
+     "min_hits": 626
+    },
+    {
+     "min_wet": 1432,
+     "min_fc_wet": 1501,
+     "min_hits": 1052
+    },
+    {
+     "min_wet": 1453,
+     "min_fc_wet": 1436,
+     "min_hits": 1057
+    },
+    {
+     "min_wet": 1048,
+     "min_fc_wet": 1035,
+     "min_hits": 740
+    },
+    {
+     "min_wet": 622,
+     "min_fc_wet": 607,
+     "min_hits": 351
+    },
+    {
+     "min_wet": 356,
+     "min_fc_wet": 319,
+     "min_hits": 201
+    },
+    {
+     "min_wet": 252,
+     "min_fc_wet": 223,
+     "min_hits": 153
+    }
+   ]
+  },
+  "wet_share_ref": 0.158,
+  "miss_24h": 0.315,
+  "far_24h": 0.276,
+  "miss_168h": 0.6,
+  "far_168h": 0.583,
+  "hit_mean_log_24h": 0.029,
+  "hit_sd_log_24h": 1.245,
+  "fa_amount_median_mm": 0.347,
+  "fa_amount_sd_log": 1.126,
+  "rho_miss": 0.859,
+  "n_wetwet": 21992,
+  "rho_false_alarm": 0.904,
+  "n_drydry": 139321,
+  "hit_phi": 0.542,
+  "n_hithit": 13269
+ },
+ "visibility": {
+  "reference": "NOAA ISD station 47108099999 (nearest report within +/-30 min)",
+  "cap_km": null,
+  "share_obs_at_cap": 0.0,
+  "p_forecast_below_cap_when_obs_at_cap": null,
+  "median_forecast_over_cap_when_below": null,
+  "below_cap_mean_log": -0.03,
+  "below_cap_sd_log": 0.876,
+  "phi": 0.844,
+  "n_pairs": 88952
+ },
+ "created_utc": "2026-11-27T00:22:53+00:00",
+ "forecast_source": "ECMWF IFS HRES 9km (Open-Meteo Single Runs, 00/12 UTC runs; hourly as served, leads >90 h interpolated by Open-Meteo from 3-/6-hourly output)",
+ "run_period": "2024-03-14 00:00:00 .. 2026-11-13 12:00:00"
+}

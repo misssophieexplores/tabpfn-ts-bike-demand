@@ -94,13 +94,9 @@ class MetricsCalculator:
             MASE value
         """
         # Calculate naive seasonal forecast error on training set
-        naive_errors = np.abs(y_train[seasonal_period:] - y_train[:-seasonal_period])
-        if train_mask is not None:
-            train_mask = np.asarray(train_mask, dtype=bool)
-            naive_errors = naive_errors[train_mask[seasonal_period:] & train_mask[:-seasonal_period]]
-        if naive_errors.size == 0:
+        mae_naive = MetricsCalculator.naive_scale(y_train, seasonal_period, train_mask)
+        if np.isnan(mae_naive):
             return float("nan")
-        mae_naive = np.mean(naive_errors)
         
         # Calculate forecast error
         mae_forecast = np.mean(np.abs(y_true - y_pred))
@@ -110,6 +106,26 @@ class MetricsCalculator:
             return np.inf
         return float(mae_forecast / mae_naive)
     
+    @staticmethod
+    def naive_scale(
+        y_train: np.ndarray,
+        seasonal_period: int,
+        train_mask: Optional[np.ndarray] = None,
+    ) -> float:
+        """
+        MASE denominator: in-sample MAE of the seasonal naive on the training
+        window, mean |y_t - y_(t - seasonal_period)| over the pairs whose two
+        values are both observed (train_mask). NaN if there is no such pair.
+        """
+        y_train = np.asarray(y_train, dtype=float)
+        naive_errors = np.abs(y_train[seasonal_period:] - y_train[:-seasonal_period])
+        if train_mask is not None:
+            train_mask = np.asarray(train_mask, dtype=bool)
+            naive_errors = naive_errors[train_mask[seasonal_period:] & train_mask[:-seasonal_period]]
+        if naive_errors.size == 0:
+            return float("nan")
+        return float(np.mean(naive_errors))
+
     @staticmethod
     def smape(y_true: np.ndarray, y_pred: np.ndarray) -> float:
         """
@@ -369,6 +385,7 @@ class MetricsCalculator:
         y_train: np.ndarray,
         test_mask: Optional[np.ndarray] = None,
         train_mask: Optional[np.ndarray] = None,
+        seasonal_period: int = 24,
     ) -> Dict[str, float]:
         """
         Calculate all per-series metrics at once.
@@ -390,6 +407,9 @@ class MetricsCalculator:
             steps (Functioning Day == 'No') are excluded.
         train_mask : np.ndarray of bool, optional
             True = observed training value (MASE scaling, see mase()).
+        seasonal_period : int
+            Lag of the seasonal naive that scales MASE (the experiments pass
+            config.mase_seasonal_period: 168 = weekly since v8; 24 in v7).
             
         Returns:
         --------
@@ -415,7 +435,8 @@ class MetricsCalculator:
         return {
             'MAE': cls.mae(y_true, y_pred),
             'RMSE': cls.rmse(y_true, y_pred),
-            'MASE': cls.mase(y_true, y_pred, y_train, train_mask=train_mask),
+            'MASE': cls.mase(y_true, y_pred, y_train, seasonal_period=seasonal_period,
+                             train_mask=train_mask),
             'sMAPE': cls.smape(y_true, y_pred)
         }
 
@@ -466,7 +487,7 @@ class MetricsCalculator:
         # scenarios — look it up by (dataset, horizon), dropping the scenario
         # level — so every model task (clean OR degraded) is compared against
         # the same Seasonal Naive error. A degraded covariate model thus
-        # measures "actual weather forecast vs previous-24h naive".
+        # measures "actual weather forecast vs the seasonal naive".
         match_cols = [c for c in task_cols if c != "weather_scenario"]
         if not match_cols:
             match_cols = task_cols  # no scenario dim; match on full key

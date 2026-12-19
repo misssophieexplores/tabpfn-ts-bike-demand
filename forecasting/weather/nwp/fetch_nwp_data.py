@@ -11,7 +11,7 @@ Run this on a computer with normal internet access:
 
 Everything is resumable: stop with Ctrl-C and start again, finished pieces
 are skipped. At the end it writes  nwp_data/nwp_extracts.zip  (tens of MB)
-- that zip is what goes back to Claude for the analysis.
+- that zip is the input of analyze_nwp_errors.py and build_nwp_calibration.py.
 
 Sources (all free, no account):
   1. Open-Meteo Single Runs API - ECMWF IFS HRES 9 km, every 00/12 UTC run
@@ -48,6 +48,9 @@ import threading
 import time
 import zipfile
 
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))  # forecasting/
+from cities import ALL_CITIES as _REGISTRY  # noqa: E402
+
 
 def utcnow():
     return dt.datetime.now(dt.timezone.utc).replace(tzinfo=None)
@@ -61,22 +64,20 @@ except ImportError:
 # --------------------------------------------------------------------------
 # Configuration
 # --------------------------------------------------------------------------
-# Station coordinates (forecast = nearest model grid point to the station)
-CITIES = {
-    "seoul": dict(lat=37.5714, lon=126.9658, isd="47108099999",
-                  name="Seoul (KMA ASOS 108 / WMO 47108)",
-                  data_start="2017-12-01", data_end="2018-11-30"),
-    "london": dict(lat=51.4790, lon=-0.4490, isd="03772099999",
-                   name="London Heathrow (WMO 03772)",
-                   data_start="2015-01-04", data_end="2017-01-03"),
-    "washington": dict(lat=38.8483, lon=-77.0342, isd="72405013743",
-                       name="Washington Reagan National (WMO 72405 / WBAN 13743)",
-                       data_start="2011-01-01", data_end="2012-12-31"),
-}
+# Station coordinates (forecast = nearest model grid point to the station); cities from forecasting/cities.py,
+# --cities selects some of them
+CITIES = {c: dict(**r["station"], data_start=r["data_start"], data_end=r["data_end"]) for c, r in _REGISTRY.items()}
 
 OM_SINGLE_URL = "https://single-runs-api.open-meteo.com/v1/forecast"
 OM_ARCHIVE_URL = "https://archive-api.open-meteo.com/v1/archive"
 ISD_URL = "https://www.ncei.noaa.gov/data/global-hourly/access/{year}/{station}.csv"
+# NOAA's official copy of the same files on AWS Open Data (used when NCEI returns an error page instead of data)
+ISD_URL_AWS = "https://noaa-global-hourly-pds.s3.amazonaws.com/{year}/{station}.csv"
+
+
+def is_isd_csv(content: bytes) -> bool:
+    """True for a real ISD global-hourly CSV (header starts with "STATION"), False for an HTML error page."""
+    return content.lstrip()[:12].replace(b'"', b"").startswith(b"STATION")
 GEFS_URL = ("https://noaa-gefs-retrospective.s3.amazonaws.com/GEFSv12/reforecast/"
             "{y}/{ymdh}/c00/Days:1-10/{var}_{ymdh}_c00.grib2")
 
@@ -380,19 +381,35 @@ def run_isd(outdir, end_run):
     for city, c in CITIES.items():
         for y in isd_years(c, end_run):
             path = os.path.join(outdir, "raw", "isd", f"{c['isd']}_{y}.csv")
-            if os.path.exists(path) and y < dt.date.today().year:
+            if os.path.exists(path):
+                with open(path, "rb") as f:
+                    valid = is_isd_csv(f.read(64))
+                if not valid:
+                    os.remove(path)                   # an error page saved by an earlier run
+                    log(f"  ISD {city} {y}: removed an invalid file of an earlier run")
+                elif y < dt.date.today().year:
+                    continue
+            content = None
+            for url_tpl in (ISD_URL_AWS, ISD_URL):          # NOAA on AWS first (NCEI returned error pages)
+                url = url_tpl.format(year=y, station=c["isd"])
+                try:
+                    r = http_get(session, url, headers=UA, timeout=300)
+                except Exception as e:
+                    log(f"  ISD {city} {y}: FAILED {e} ({url})")
+                    continue
+                if r.status_code != 200:
+                    log(f"  ISD {city} {y}: HTTP {r.status_code} ({url})")
+                    continue
+                if not is_isd_csv(r.content):
+                    log(f"  ISD {city} {y}: no station data, an error page instead ({url})")
+                    continue
+                content = r.content
+                break
+            if content is None:
+                log(f"  ISD {city} {y}: not available from any source (no file)")
                 continue
-            url = ISD_URL.format(year=y, station=c["isd"])
-            try:
-                r = http_get(session, url, headers=UA, timeout=300)
-            except Exception as e:
-                log(f"  ISD {city} {y}: FAILED {e}")
-                continue
-            if r.status_code != 200:
-                log(f"  ISD {city} {y}: HTTP {r.status_code} (no file)")
-                continue
-            atomic_write(path, r.content)
-            log(f"  ISD {city} {y}: {len(r.content) / 1e6:.1f} MB")
+            atomic_write(path, content)
+            log(f"  ISD {city} {y}: {len(content) / 1e6:.1f} MB")
 
 
 # --------------------------------------------------------------------------
@@ -780,7 +797,7 @@ def pack(outdir):
 def check(outdir):
     s = requests.Session()
     ok = True
-    c = CITIES["london"]
+    c = next(iter(CITIES.values()))
     print("Checking sources (1 small request each) ...")
     try:
         p = dict(latitude=c["lat"], longitude=c["lon"], models="ecmwf_ifs",
@@ -854,7 +871,12 @@ def main():
                     help="comma list of parts: isd,archive,single,gefs")
     ap.add_argument("--check", action="store_true", help="test each source and exit")
     ap.add_argument("--pack-only", action="store_true", help="only (re)build the zip")
+    ap.add_argument("--cities", nargs="+", default=list(CITIES), choices=list(CITIES),
+                    help="only these cities (default: all in forecasting/cities.py)")
     a = ap.parse_args()
+    for city in list(CITIES):
+        if city not in a.cities:
+            del CITIES[city]
 
     os.makedirs(a.out, exist_ok=True)
     LOGFILE = os.path.join(a.out, "fetch_log.txt")

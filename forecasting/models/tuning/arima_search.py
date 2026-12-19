@@ -14,7 +14,7 @@ Procedure
    inputs (fold_runner.prepare_fold_inputs), and scored on the next
    tune_horizon hours: MAE, imputed hours excluded. The candidate with the
    lowest mean MAE is selected - the same criterion and folds as XGBoost and
-   Prophet. With require_converged=True (SARIMAX, since 7 Oct 2026) only
+   Prophet. With require_converged=True (SARIMAX) only
    candidates whose optimizer converged on every tune fold are selectable,
    as long as at least one candidate did (select_candidate()).
 
@@ -29,9 +29,11 @@ import numpy as np
 import pandas as pd
 
 from config import ForecastConfig
-from evaluation.cv import TimeSeriesCV
+from evaluation.cv import TimeSeriesCV, stat_horizon_tag, stat_tuning_folds
 from evaluation.metrics import MetricsCalculator
-from models.statistical import ARIMAForecaster, SARIMAXForecaster, trend_from_intercept
+from models.base import WEATHERONLY_SCENARIO
+from models.statistical import (ARIMAForecaster, SARIMAXForecaster, SARIMAXForecaster_NoWeather,
+                                SARIMAXForecaster_WeatherOnly, trend_from_intercept)
 from fold_runner import prepare_fold_inputs
 from weather.weather_processor import WeatherProcessor
 
@@ -44,9 +46,14 @@ def _drop_constant(X: pd.DataFrame):
     return X[keep] if keep else None
 
 
-def _make_model(seasonal: bool, order, seasonal_order, trend):
+# Covariate variants of SARIMAX: tuning scenario -> class; their data scenario is clean_only (observed weather)
+_SARIMAX_VARIANTS = {"no_weather": SARIMAXForecaster_NoWeather, WEATHERONLY_SCENARIO: SARIMAXForecaster_WeatherOnly}
+
+
+def _make_model(seasonal: bool, order, seasonal_order, trend, scenario: str = "clean_only"):
     if seasonal:
-        return SARIMAXForecaster(order=order, seasonal_order=seasonal_order, trend=trend)
+        cls = _SARIMAX_VARIANTS.get(scenario, SARIMAXForecaster)
+        return cls(order=order, seasonal_order=seasonal_order, trend=trend)
     return ARIMAForecaster(order=order, trend=trend)
 
 
@@ -75,6 +82,27 @@ def select_candidate(candidates: List[Dict], require_converged: bool):
     return min(ok, key=lambda c: c["mae_mean"]), RULE_LOWEST_MAE
 
 
+def _score_fold(config, seasonal, order, seasonal_order, trend, model_scenario, weather_proc,
+                train_df, test_df, scenario, h, i, fday):
+    """One tune fold of one candidate: ("ok", MAE, RMSE, not converged) or ("error", message, traceback)."""
+    calc = MetricsCalculator()
+    model = _make_model(seasonal, order, seasonal_order, trend, model_scenario)
+    y_tr, X_tr, y_te, X_te = prepare_fold_inputs(config, model, weather_proc, train_df, test_df, scenario, h, i)
+    try:
+        with warnings.catch_warnings(record=True) as caught:
+            warnings.simplefilter("always")
+            model.fit(y_tr, X_tr)
+            y_pred = model.predict(len(test_df), X_te)
+        # "converge" matches both SARIMAXForecaster's own warning and
+        # statsmodels' ConvergenceWarning (ARIMA), as in run_experiments.py
+        nc = int(any("converge" in str(w.message).lower() for w in caught))
+        m = calc.calculate_all(y_te, y_pred, y_tr, test_mask=calc.observed_mask(test_df, fday),
+                               train_mask=calc.observed_mask(train_df, fday))
+    except Exception as e:
+        return ("error", str(e), traceback.format_exc())
+    return ("ok", float(m["MAE"]), float(m["RMSE"]), nc)
+
+
 def search_orders(
     df: pd.DataFrame,
     config: ForecastConfig,
@@ -96,15 +124,20 @@ def search_orders(
     # Only tune on pre-cutoff data — never touch the held-out test period
     cutoff_date = cv.get_cutoff_date(df)
     tune_df = df[df[config.date_col] <= cutoff_date].copy()
-    splits = cv.split(tune_df, h)
-    tune_idx = cv.tune_fold_indices(splits)
+    # 24 h: the main tuning; another TUNE_HORIZON: the windows of the XGBoost tuning at that horizon
+    splits, tune_idx = stat_tuning_folds(cv, tune_df, config, cutoff_date)
     search_idx = cv.spread_fold_indices(tune_idx, search_folds)
     if not search_idx:
         raise RuntimeError("No scored tune folds available.")
 
     # Prototype only decides which inputs prepare_fold_inputs builds
-    proto = _make_model(seasonal, (1, 0, 0), (0, 0, 0, 0), "n")
+    variant = scenario if seasonal and scenario in _SARIMAX_VARIANTS else None
+    if variant:
+        scenario = "clean_only"      # the variant class decides which covariates (fold_runner.prepare_fold_inputs)
+    proto = _make_model(seasonal, (1, 0, 0), (0, 0, 0, 0), "n", variant or scenario)
     covariates = weather_proc.get_weather_columns(scenario) if proto.use_covariates else []
+    if getattr(proto, "weather_only", False):
+        covariates = [c for c in covariates if c not in weather_proc.get_holiday_season_columns()]
 
     if verbose:
         print(f"Cutoff date (held-out test start): {cutoff_date}")
@@ -143,32 +176,24 @@ def search_orders(
             continue
         cand["trend"] = trend
         maes, rmses, non_converged = [], [], 0
-        for i in tune_idx:
-            train_df, test_df = splits[i]
-            model = _make_model(seasonal, order, seasonal_order, trend)
-            y_tr, X_tr, y_te, X_te = prepare_fold_inputs(
-                config, model, weather_proc, train_df, test_df, scenario, h, i
-            )
-            try:
-                with warnings.catch_warnings(record=True) as caught:
-                    warnings.simplefilter("always")
-                    model.fit(y_tr, X_tr)
-                    y_pred = model.predict(len(test_df), X_te)
-                # "converge" matches both SARIMAXForecaster's own warning and
-                # statsmodels' ConvergenceWarning (ARIMA), as in run_experiments.py
-                non_converged += any("converge" in str(w.message).lower() for w in caught)
-                m = calc.calculate_all(
-                    y_te, y_pred, y_tr,
-                    test_mask=calc.observed_mask(test_df, fday),
-                    train_mask=calc.observed_mask(train_df, fday),
-                )
-            except Exception as e:
+        # The tune folds are scored in parallel worker processes (same fits as one after another,
+        # so that a tuning uses all CPUs of its job)
+        from joblib import Parallel, delayed
+        from fold_runner import fold_workers
+        scored = Parallel(n_jobs=fold_workers(), backend="loky", inner_max_num_threads=1)(
+            delayed(_score_fold)(config, seasonal, order, seasonal_order, trend, variant or scenario,
+                                 weather_proc, splits[i][0], splits[i][1], scenario, h, i, fday)
+            for i in tune_idx)
+        for i, res in zip(tune_idx, scored):
+            if res[0] == "error":
                 if verbose:
-                    traceback.print_exc()
-                cand["status"] = f"not selectable: failed on fold {i}: {str(e)[:200]}"
+                    print(res[2])
+                cand["status"] = f"not selectable: failed on fold {i}: {res[1][:200]}"
                 break
-            maes.append(float(m["MAE"]))
-            rmses.append(float(m["RMSE"]))
+            _, mae, rmse, nc = res
+            non_converged += nc
+            maes.append(mae)
+            rmses.append(rmse)
         else:
             cand.update(status="ok", fold_mae=maes, mae_mean=float(np.mean(maes)),
                         rmse_mean=float(np.mean(rmses)), non_converged_folds=int(non_converged))

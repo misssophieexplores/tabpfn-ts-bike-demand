@@ -1,0 +1,14 @@
+# Bike types in the trip records 2024-2025 (data/provenance/recent/count_bike_types.py)
+
+## Washington (rideable_type, 24 monthly files)
+- electric_bike: 7,654,786 trips (59.9 %)
+- classic_bike: 5,122,184 trips (40.1 %)
+
+## London ('Bike model', 50 extracts (journeys counted once; extracts without the column skipped))
+- CLASSIC: 15,570,178 trips (85.2 %)
+- PBSC_EBIKE: 2,697,431 trips (14.8 %)
+
+## Seoul ('자전거구분', 2 zip files)
+- 일반자전거: 79,584,188 trips (98.0 %)
+- 새싹자전거: 1,640,404 trips (2.0 %)
+

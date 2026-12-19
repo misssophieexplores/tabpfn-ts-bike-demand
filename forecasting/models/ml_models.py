@@ -5,7 +5,8 @@ import numpy as np
 import pandas as pd
 from typing import Optional
 import xgboost as xgb
-from  models.base import BaseForecaster
+from models.training_loss import xgb_loss_params, train_loss
+from  models.base import BaseForecaster, HOLSEASON_NAME_SUFFIX, WEATHERONLY_NAME_SUFFIX
 
 
 class XGBoostForecaster(BaseForecaster):
@@ -34,7 +35,7 @@ class XGBoostForecaster(BaseForecaster):
             'max_depth': 6,
             'learning_rate': 0.1,
             'n_estimators': 100,
-            'objective': 'reg:squarederror',
+            **xgb_loss_params(),
             'random_state': 42
         }
         default_params.update(xgb_params)
@@ -131,9 +132,17 @@ class XGBoostForecaster(BaseForecaster):
         self.feature_names = X_features.columns.tolist()
         
         # Fit model
-        self.model = xgb.XGBRegressor(**self.xgb_params)
+        self.model = self._new_regressor()
         self.model.fit(X_features, y_target)
         self._is_fitted = True
+
+    def _new_regressor(self):
+        """Unfitted regressor (LightGBMForecaster overrides it)."""
+        return xgb.XGBRegressor(**self.xgb_params)
+
+    def _predict_row(self, X_row: pd.DataFrame) -> float:
+        """Prediction for one feature row (columns in self.feature_names order)."""
+        return float(self.model.predict(X_row.values)[0])
         
     def predict(self, horizon: int, X_future: Optional[pd.DataFrame] = None) -> np.ndarray:
         """
@@ -168,7 +177,7 @@ class XGBoostForecaster(BaseForecaster):
             X_row = X_row[self.feature_names]
 
             # Predict next step
-            y_pred = float(self.model.predict(X_row.values)[0])
+            y_pred = self._predict_row(X_row)
             forecasts.append(y_pred)
             
             # Update history with prediction
@@ -199,3 +208,36 @@ class XGBoostForecaster_NoWeather(XGBoostForecaster):
         super().__init__(n_lags=n_lags, **xgb_params)
         self.name = "XGBoost_NoWeather"
         self.use_covariates = False
+
+
+class XGBoostForecaster_HolSeason(XGBoostForecaster):
+    """
+    XGBoost with holiday and season, without weather (model name
+    "XGBoost_HolSeason", not part of this paper): lagged demand + calendar features (hour,
+    dayofweek, month, is_weekend) + holiday + season. Tuned with
+    tune_xgboost.py --scenario holiday_season.
+
+    holiday_season_only=True: the pipeline passes holiday + season (+ calendar
+    features), and the degraded scenarios are skipped (nothing is degraded).
+    """
+
+    holiday_season_only = True
+
+    def __init__(self, n_lags: int = 24, **xgb_params):
+        super().__init__(n_lags=n_lags, **xgb_params)
+        self.name = "XGBoost" + HOLSEASON_NAME_SUFFIX
+
+
+
+class XGBoostForecaster_WeatherOnly(XGBoostForecaster):
+    """
+    XGBoost with the weather covariates, without holiday and season (model name
+    "XGBoost_WeatherOnly", revision): lagged demand + calendar features + weather.
+    Tuned with tune_xgboost.py --scenario weather_only. Degraded scenarios run as for XGBoost.
+    """
+
+    weather_only = True
+
+    def __init__(self, n_lags: int = 24, **xgb_params):
+        super().__init__(n_lags=n_lags, **xgb_params)
+        self.name = "XGBoost" + WEATHERONLY_NAME_SUFFIX

@@ -1,0 +1,334 @@
+{
+  "city": "london_2024_2025",
+  "scenario": "clean_only",
+  "n_train_samples": 720,
+  "history_hours": 2184,
+  "tune_horizon": 168,
+  "tuning_period": {
+    "first_timestamp": "2024-01-01T00:00:00",
+    "last_timestamp": "2025-01-01T23:00:00"
+  },
+  "order": [
+    2,
+    0,
+    1
+  ],
+  "seasonal_order": [
+    1,
+    0,
+    0,
+    24
+  ],
+  "with_intercept": true,
+  "trend": "c",
+  "covariates_used": [
+    "temperature_c",
+    "humidity_percent",
+    "wind_speed_ms",
+    "solar_radiation_wm2",
+    "precipitation_mm",
+    "snow_depth_cm",
+    "visibility_km",
+    "holiday",
+    "season"
+  ],
+  "m": 24,
+  "tuning": {
+    "search_type": "auto_arima candidates (stepwise AIC per candidate fold), selected by mean MAE of the experiment model on all tune folds",
+    "tune_folds": 13,
+    "scoring_folds": 13,
+    "candidate_folds": 6,
+    "candidate_fold_indices": [
+      26,
+      28,
+      31,
+      33,
+      36,
+      38
+    ],
+    "metric_optimized": "MAE",
+    "selection_rule": "lowest mean MAE among the candidates whose optimizer converged on every tune fold",
+    "best_tune_mae_mean": 436.691548489948,
+    "best_tune_rmse_mean": 574.6117991006242,
+    "auto_arima_kwargs": {
+      "seasonal": true,
+      "m": 24,
+      "stepwise": true,
+      "suppress_warnings": true,
+      "error_action": "ignore",
+      "max_p": 5,
+      "max_q": 3,
+      "max_P": 2,
+      "max_Q": 2,
+      "max_order": 8,
+      "information_criterion": "aic"
+    },
+    "candidates": [
+      {
+        "order": [
+          2,
+          0,
+          1
+        ],
+        "seasonal_order": [
+          1,
+          0,
+          0,
+          24
+        ],
+        "with_intercept": true,
+        "found_on_folds": [
+          26
+        ],
+        "aic_on_found_folds": [
+          31020.46063810885
+        ],
+        "trend": "c",
+        "status": "ok",
+        "fold_mae": [
+          464.2108656936239,
+          447.80575861741505,
+          412.8971591758785,
+          460.0635144332192,
+          430.337359399343,
+          412.4427517510411,
+          429.93239107636526,
+          406.4273999839014,
+          450.25697988252915,
+          433.91060734489173,
+          382.57260546558,
+          487.0993127638027,
+          459.0334247817325
+        ],
+        "mae_mean": 436.691548489948,
+        "rmse_mean": 574.6117991006242,
+        "non_converged_folds": 0
+      },
+      {
+        "order": [
+          2,
+          0,
+          0
+        ],
+        "seasonal_order": [
+          1,
+          0,
+          1,
+          24
+        ],
+        "with_intercept": true,
+        "found_on_folds": [
+          28
+        ],
+        "aic_on_found_folds": [
+          30832.247916837405
+        ],
+        "trend": "c",
+        "status": "ok",
+        "fold_mae": [
+          482.49069512502484,
+          464.9111229035415,
+          466.28686948746497,
+          483.6892884766919,
+          480.65194982872606,
+          457.0502993482402,
+          437.3492624715029,
+          444.3119386952418,
+          598.5153530826931,
+          462.5288693034653,
+          438.2893109866757,
+          547.3042217186046,
+          528.2189347509933
+        ],
+        "mae_mean": 483.96908585991275,
+        "rmse_mean": 629.9853114907463,
+        "non_converged_folds": 0
+      },
+      {
+        "order": [
+          0,
+          1,
+          2
+        ],
+        "seasonal_order": [
+          1,
+          0,
+          1,
+          24
+        ],
+        "with_intercept": false,
+        "found_on_folds": [
+          31
+        ],
+        "aic_on_found_folds": [
+          31357.176831164077
+        ],
+        "trend": "n",
+        "status": "ok",
+        "fold_mae": [
+          562.6319920749268,
+          456.3750450779624,
+          572.5571598856995,
+          484.17298113438216,
+          484.7734859835421,
+          477.397830212361,
+          416.1091199230847,
+          455.743487112511,
+          477.05907829826884,
+          404.65228478188465,
+          446.82071445071347,
+          598.5437637969001,
+          303.7492437002558
+        ],
+        "mae_mean": 472.35278357173013,
+        "rmse_mean": 651.1623899467696,
+        "non_converged_folds": 2
+      },
+      {
+        "order": [
+          0,
+          1,
+          2
+        ],
+        "seasonal_order": [
+          2,
+          0,
+          0,
+          24
+        ],
+        "with_intercept": false,
+        "found_on_folds": [
+          33
+        ],
+        "aic_on_found_folds": [
+          31489.754414092706
+        ],
+        "trend": "n",
+        "status": "ok",
+        "fold_mae": [
+          649.5815242121947,
+          496.89350669350574,
+          638.6903841625475,
+          518.391842468817,
+          551.7069661627182,
+          680.779944621512,
+          478.84891558228367,
+          482.79464958053427,
+          710.4145645216181,
+          789.6143950640615,
+          432.706845438031,
+          490.0241122465817,
+          261.68213854263615
+        ],
+        "mae_mean": 552.4715222536187,
+        "rmse_mean": 740.2079874032273,
+        "non_converged_folds": 0
+      },
+      {
+        "order": [
+          0,
+          1,
+          1
+        ],
+        "seasonal_order": [
+          1,
+          0,
+          1,
+          24
+        ],
+        "with_intercept": true,
+        "found_on_folds": [
+          36
+        ],
+        "aic_on_found_folds": [
+          31495.46992562892
+        ],
+        "trend": "c",
+        "status": "ok",
+        "fold_mae": [
+          588.7471084462082,
+          431.0275678789935,
+          927.6107323572706,
+          504.63204595975884,
+          572.2023753788843,
+          513.1308405196046,
+          385.7059962335273,
+          431.7219001536042,
+          504.65364166638807,
+          446.71524605583267,
+          468.8927966532709,
+          639.7511912261755,
+          323.07304339372826
+        ],
+        "mae_mean": 518.2972681479421,
+        "rmse_mean": 699.2001851384139,
+        "non_converged_folds": 1
+      },
+      {
+        "order": [
+          2,
+          0,
+          0
+        ],
+        "seasonal_order": [
+          2,
+          0,
+          0,
+          24
+        ],
+        "with_intercept": false,
+        "found_on_folds": [
+          38
+        ],
+        "aic_on_found_folds": [
+          30889.17936540361
+        ],
+        "trend": "n",
+        "status": "ok",
+        "fold_mae": [
+          453.652610973228,
+          432.71060395408944,
+          476.9599856680981,
+          479.51525547798474,
+          470.75037282104904,
+          450.1935781701731,
+          389.9068717604194,
+          433.0004835600055,
+          591.818725686043,
+          505.8634698080468,
+          410.17894056892294,
+          407.0888434327265,
+          482.18065392408363
+        ],
+        "mae_mean": 460.2938766003746,
+        "rmse_mean": 619.9309358809014,
+        "non_converged_folds": 0
+      }
+    ]
+  },
+  "provenance": {
+    "git_commit": "77a378b1b622c13ac3a8067a0c279f96350813fb",
+    "git_dirty": true,
+    "library_versions": {
+      "python": "3.11.2",
+      "numpy": "1.26.4",
+      "pandas": "2.3.3",
+      "scikit-learn": "1.6.1",
+      "statsmodels": "0.14.6",
+      "pmdarima": "2.1.1",
+      "xgboost": "3.1.3",
+      "lightgbm": "4.6.0",
+      "optuna": "4.7.0",
+      "prophet": "1.3.0",
+      "neuralprophet": "0.9.0",
+      "torch": "2.9.1",
+      "tabpfn": "6.4.1",
+      "tabpfn-time-series": "1.0.9",
+      "timesfm (.timesfm_venv)": "3.0.2",
+      "structured-data-models (.kumo_venv)": "0.2.0rc2.dev4+g70fe7e672",
+      "torch (.kumo_venv)": "2.9.1+cu128",
+      "tabpfn-time-series (.tabpfn3_venv)": "1.1.0",
+      "tabpfn (.tabpfn3_venv)": "10.0.0"
+    }
+  }
+}

@@ -3,7 +3,7 @@ Time series cross-validation with dynamic fold calculation (rolling window).
 """
 import pandas as pd
 import numpy as np
-from typing import List, Tuple
+from typing import List, Optional, Tuple
 from config import ForecastConfig
 from evaluation.metrics import MetricsCalculator
 
@@ -88,6 +88,41 @@ class TimeSeriesCV:
             if MetricsCalculator.observed_mask(splits[i][1], self.config.functioning_day_col).any()
         ]
 
+    def tune_fold_indices_for_horizon(self, splits: List[Tuple[pd.DataFrame, pd.DataFrame]],
+                                      horizon: int, cutoff: pd.Timestamp) -> List[int]:
+        """
+        Tuning folds for tuning at a given horizon (revision, --horizon of the XGBoost tuning
+        scripts). `splits` = split(tune_df, horizon), cutoff = get_cutoff_date(full data) (the last
+        tuning hour). The tuning PERIOD is the same for every horizon: the last config.tune_folds x 24
+        hours up to the cutoff (90 days), the period of the 24-h tuning.
+        Kept: the folds whose whole test window lies in that period and that have an observed hour.
+          - 24 h: the last 90 daily folds, identical to tune_fold_indices (checked in the tests)
+          - 48 h / 168 h: every window in the period (44 / 12 windows; non-overlapping, as in the evaluation)
+          - 6 h (shorter than a day): one window per day, its start hour rotating over the day
+            (00, 06, 12, 18, 00, ...), so the number of fits equals the 24-h tuning and every start
+            hour of the evaluation is tuned on
+        """
+        if not splits:
+            return []
+        period_h = int(self.config.tune_folds) * 24
+        period_start = pd.Timestamp(cutoff) - pd.Timedelta(hours=period_h)   # exclusive
+        per_day = max(1, 24 // horizon) if horizon < 24 else 1
+        keep = []
+        for i, (_, test_df) in enumerate(splits):
+            dates = pd.to_datetime(test_df[self.config.date_col])
+            if len(test_df) != horizon or dates.min() <= period_start:
+                continue
+            if not MetricsCalculator.observed_mask(test_df, self.config.functioning_day_col).any():
+                continue
+            if per_day > 1:
+                first = dates.min() - pd.Timedelta(hours=1)               # origin of the window
+                day = int((first - period_start) // pd.Timedelta(hours=24))
+                slot = int(((first - period_start) % pd.Timedelta(hours=24)) // pd.Timedelta(hours=horizon))
+                if slot != day % per_day:
+                    continue
+            keep.append(i)
+        return keep
+
     @staticmethod
     def spread_fold_indices(fold_indices: List[int], n: int) -> List[int]:
         """
@@ -117,6 +152,7 @@ class TimeSeriesCV:
         df: pd.DataFrame,
         horizon: int,
         partial_last_fold: bool = False,
+        period_start: Optional[pd.Timestamp] = None,
     ) -> List[Tuple[pd.DataFrame, pd.DataFrame]]:
         """
         Generate train/test splits for time series cross-validation.
@@ -138,6 +174,11 @@ class TimeSeriesCV:
             instead of dropping it. Used for evaluation (run_experiments.py),
             so every horizon covers the full evaluation period. Tuning scripts
             use the default (full-horizon folds only).
+        period_start : pd.Timestamp, optional
+            Expanding window with config.expanding_start = "period" only: the origin of the first
+            forecast of the period (tuning period: the cutoff minus its length; default: the first
+            fold date = the start of the evaluation period). The window then starts
+            n_train_samples hours before it; folds before the period get their rolling window.
             
         Returns:
         --------
@@ -200,9 +241,18 @@ class TimeSeriesCV:
                 test_end = data_end
             n_test_hours = int((test_end - test_start) / pd.Timedelta(hours=1))
             
-            # Create train/test split (rolling: fixed-size window ending at test_start)
+            # Create train/test split. Rolling: fixed-size window ending at
+            # test_start. Expanding: everything from the start of the data.
             train_end = test_start
-            train_start = train_end - pd.Timedelta(hours=self.config.n_train_samples)
+            if getattr(self.config, "train_window", "rolling") == "expanding":
+                if getattr(self.config, "expanding_start", "data") == "period":
+                    p0 = pd.Timestamp(period_start) if period_start is not None else first_fold_date
+                    train_start = min(p0, train_end) - pd.Timedelta(hours=self.config.n_train_samples)
+                else:
+                    train_start = data_start - pd.Timedelta(hours=1)
+            else:
+                train_start = train_end - pd.Timedelta(hours=getattr(self.config, "history_hours",
+                                                                     self.config.n_train_samples))
             train_mask = (df[self.config.date_col] > train_start) & (df[self.config.date_col] <= train_end)
             test_mask = (df[self.config.date_col] > test_start) & (df[self.config.date_col] <= test_end)
             
@@ -211,7 +261,9 @@ class TimeSeriesCV:
 
             # Verify training size and valid test size (horizon hours, or the
             # remaining hours for a partial last fold)
-            if len(train_df) >= self.config.n_train_samples and len(test_df) == n_test_hours:
+            need = (self.config.n_train_samples if getattr(self.config, "train_window", "rolling") == "expanding"
+                    else getattr(self.config, "history_hours", self.config.n_train_samples))
+            if len(train_df) >= need and len(test_df) == n_test_hours:
                 # Imputation info, one entry per KEPT fold ('fold' = index in splits)
                 train_imputed = 0
                 test_imputed = 0
@@ -227,13 +279,13 @@ class TimeSeriesCV:
                     'test_total': len(test_df)
                 })
                 splits.append((train_df, test_df))
-            elif train_start + pd.Timedelta(hours=1) >= data_start:
+            elif (train_end - pd.Timedelta(hours=need - 1)) >= data_start:
                 # The windows lie fully inside the data, so rows are missing
                 # (gap in the hourly timestamps). Dropping the fold silently
                 # would change the fold set; always report it.
                 self._incomplete_folds.append((train_start, test_end))
                 print(f"WARNING: fold with test window ({test_start}, {test_end}] dropped: "
-                      f"{len(train_df)}/{self.config.n_train_samples} training rows, "
+                      f"{len(train_df)}/{need} training rows, "
                       f"{len(test_df)}/{n_test_hours} test rows (missing hourly timestamps)")
 
             fold += 1
@@ -301,3 +353,39 @@ class TimeSeriesCV:
             return pd.DataFrame()
         
         return pd.DataFrame(self._imputed_fold_info)
+
+
+def tuning_folds(cv: "TimeSeriesCV", tune_df: pd.DataFrame, config, horizon: Optional[int],
+                 cutoff_date) -> Tuple[list, List[int]]:
+    """(splits, tuning fold indices) of every XGBoost tuning script.
+    horizon None: the 24-h tuning of papers 1 and 2 (last config.tune_folds daily folds).
+    horizon H (revision, --horizon): windows of H hours in the same 90-day tuning period
+    (TimeSeriesCV.tune_fold_indices_for_horizon); sets config.tune_horizon = H."""
+    # expanding window from the start of the tuning period (config.expanding_start = "period")
+    p0 = pd.Timestamp(cutoff_date) - pd.Timedelta(hours=int(config.tune_folds) * 24)
+    if horizon is None:
+        splits = cv.split(tune_df, config.tune_horizon, period_start=p0)
+        return splits, (cv.tune_fold_indices(splits) if splits else [])
+    config.tune_horizon = int(horizon)
+    splits = cv.split(tune_df, int(horizon), period_start=p0)
+    return splits, cv.tune_fold_indices_for_horizon(splits, int(horizon), cutoff_date)
+
+
+def stat_tuning_folds(cv: "TimeSeriesCV", tune_df: pd.DataFrame, config, cutoff_date) -> Tuple[list, List[int]]:
+    """(splits, tuning fold indices) of the ARIMA, SARIMAX, Prophet and NeuralProphet tuning at
+    config.tune_horizon: 24 h = the main tuning (last config.tune_folds daily folds, unchanged); any other
+    horizon = the windows of the XGBoost tuning at that horizon (tuning_folds), in the same period."""
+    if int(config.tune_horizon) == 24:
+        splits = cv.split(tune_df, 24)
+        return splits, (cv.tune_fold_indices(splits) if splits else [])
+    return tuning_folds(cv, tune_df, config, int(config.tune_horizon), cutoff_date)
+
+
+def stat_horizon_tag(config) -> str:
+    """'' for the main 24-h tuning, '_h<H>' for the tuning at another horizon (TUNE_HORIZON)."""
+    return "" if int(config.tune_horizon) == 24 else f"_h{int(config.tune_horizon)}"
+
+
+def params_file_tag(config, horizon: Optional[int]) -> str:
+    """Window part of the tuning file names: '720' / 'expanding', plus '_h<H>' when tuned at a horizon."""
+    return config.window_tag() + (f"_h{int(horizon)}" if horizon else "")

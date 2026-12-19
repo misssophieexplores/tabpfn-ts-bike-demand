@@ -78,18 +78,18 @@ WET_MM_SPLIT = 0.1 / 3 - 1e-9  # Seoul Nov-Mar split hours: 3-hour total >= 0.1 
 INTENSITY_SPLIT_MM = 1.0      # light < 1 mm/h; stronger >= 1 mm/h
 POOL = 12                    # +/- lead hours pooled for precipitation rates
 TQW = ["temperature_2m", "relative_humidity_2m", "wind_speed_10m"]
-REF_TQW = {"seoul": "isd", "london": "era5s", "washington": "era5s"}
+REF_TQW = {c: r["nwp_reference"]["tqw"] for c, r in A._REGISTRY.items()}      # forecasting/cities.py
 # Precipitation reference: Seoul = the station (its bike data are this
-# station's rain; checked 2 Oct 2026), London/Washington = ERA5
-REF_PRECIP = {"seoul": "isd", "london": "era5s", "washington": "era5s"}
+# station's rain), London/Washington = ERA5
+REF_PRECIP = {c: r["nwp_reference"]["precip"] for c, r in A._REGISTRY.items()}
 PRECIP_SEASON_DAYS = 30         # +/- days of year around each monthly centre
 PRECIP_MIN_EVENTS = 200         # wet (and forecast-wet) hours per pooled lead window
 PRECIP_MIN_HITS = 50            # hits per pooled lead window for the amount error
 SEASON_CENTRES = np.array([15, 46, 74, 105, 135, 166, 196, 227, 258, 288, 319, 349])
 # Visibility cap of each city's bike-data covariate (km); None = no cap.
-# Checked on the bike data (1 Oct 2026): Seoul 2000 x 10 m = 20 km (26 % of
+# Checked on the bike data: Seoul 2000 x 10 m = 20 km (26 % of
 # hours), Washington 16.0 km (80 % of hours), London no cap (max 65 km).
-VIS_CAP_DEFAULT = {"seoul": 20.0, "london": None, "washington": 16.0}
+VIS_CAP_DEFAULT = {c: r["visibility_cap_km"] for c, r in A._REGISTRY.items()}
 
 
 def lead_matrix(df, value_col, runs):
@@ -489,13 +489,16 @@ def main():
                                                   "calibration"))
     ap.add_argument("--vis-cap", nargs=2, action="append", metavar=("CITY", "KM"),
                     help="visibility cap of a city's covariate in km ('none' = no cap)")
+    ap.add_argument("--cities", nargs="+", required=True, choices=list(A.CITIES),
+                    help="cities to (re)build; required, so that existing calibration files are only "
+                         "overwritten on purpose")
     a = ap.parse_args()
     caps = dict(VIS_CAP_DEFAULT)
     for city, km in (a.vis_cap or []):
         caps[city] = None if km.lower() == "none" else float(km)
     os.makedirs(a.out, exist_ok=True)
     fc = A.load_single_runs(a.data)
-    for city in A.CITIES:
+    for city in a.cities:
         isd_h, _ = A.load_isd(a.data, city)
         refs = {"isd": isd_h, "era5s": A.load_archive(a.data, city, "recent_era5seamless")}
         out, summary = build_city(city, fc, refs, caps[city])

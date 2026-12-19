@@ -1,0 +1,4 @@
+seoul: 17,544 hours 2024-01-01 00:00:00 - 2025-12-31 23:00:00
+trips counted: 81,224,592; mean rentals per hour (observed hours): 4629.8
+filled-in hours (Functioning Day = No): 0 (0.00 %)
+holiday hours: 912; visibility max 49.9 km (share at max 0.7 %)

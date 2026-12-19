@@ -19,7 +19,8 @@ DEFAULTS = ForecastConfig()
 UNBIASED = DEFAULTS.nwp_rain_frequency_unbiased
 INTENSITY = DEFAULTS.nwp_rain_intensity_dependent
 out = {}
-for city in ["seoul", "london", "washington"]:
+from cities import CITY_NAMES  # noqa: E402
+for city in CITY_NAMES:
     m = NWPErrorModel(BASE + f"{city}.npz")
     doy, hour = m._doy, m._hour
     res = {}

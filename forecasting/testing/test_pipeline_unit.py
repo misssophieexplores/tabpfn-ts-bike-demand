@@ -128,6 +128,19 @@ class TestMetrics:
         mask[100] = False
         assert M.mase(np.array([5.0]), np.array([7.0]), y_train, train_mask=mask) == pytest.approx(2.0)
 
+    def test_mase_weekly_scaling(self):
+        # demand repeats every week except a +1 step per week: weekly naive error 1,
+        # daily naive error much larger
+        week = np.arange(168.0) % 24 * 10 + (np.arange(168) // 24 >= 5) * 100
+        y_train = np.concatenate([week + k for k in range(5)])
+        assert M.naive_scale(y_train, 168) == pytest.approx(1.0)
+        assert M.naive_scale(y_train, 24) > 10
+        m = M.calculate_all(np.array([5.0]), np.array([7.0]), y_train, seasonal_period=168)
+        assert m["MASE"] == pytest.approx(2.0)
+        # the default stays the daily scaling (tuning scripts, v7)
+        assert M.calculate_all(np.array([5.0]), np.array([7.0]), y_train)["MASE"] == pytest.approx(
+            2.0 / M.naive_scale(y_train, 24))
+
     def test_smape_zero_counts(self):
         assert M.smape(np.array([0.0]), np.array([4.0])) == pytest.approx(200.0)
         assert M.smape(np.array([0.0]), np.array([0.0])) == pytest.approx(0.0)
@@ -166,6 +179,22 @@ class TestMetrics:
         assert set(out["weather_scenario"]) == {"clean_only", "degraded"}
         assert (out["n_tasks"] == 12).all()
         assert (out["win_rate"] == 1.0).all()
+
+    def test_comparative_metrics_weekly_baseline_and_ablations(self):
+        # v8: baseline Seasonal_Naive_Weekly (clean_only only), broadcast to the
+        # ablation scenarios degraded_x150 / degraded_x200
+        r = self._results()
+        r["model"] = r["model"].replace("Seasonal_Naive", "Seasonal_Naive_Weekly")
+        abl = r[r["weather_scenario"] == "degraded"]
+        r = pd.concat([r, abl.assign(weather_scenario="degraded_x150", MASE_mean=0.9),
+                       abl.assign(weather_scenario="degraded_x200", MASE_mean=1.2)])
+        out = M.compute_comparative_metrics(r, baseline_model="Seasonal_Naive_Weekly")
+        assert set(out["baseline"]) == {"Seasonal_Naive_Weekly"}
+        by = out.set_index("weather_scenario")
+        assert by.loc["degraded_x150", "win_rate"] == 1.0 and by.loc["degraded_x200", "win_rate"] == 0.0
+        assert (out["n_tasks"] == 12).all()
+        with pytest.raises(ValueError, match="not found"):
+            M.compute_comparative_metrics(r)                    # default baseline (v7) is absent
 
     def test_comparative_metrics_rejects_duplicates(self):
         r = self._results()
@@ -223,7 +252,6 @@ def test_xgboost_tuning_equals_experiment(config, scenario):
 
 # ----------------------------------------------------------------------
 # Tuning output: checked before tuning, restorable from the log
-# (3 Oct 2026: read-only folder on the cluster, params files lost)
 # ----------------------------------------------------------------------
 def test_tuning_output_dir_checked_before_tuning(tmp_path):
     from provenance import check_output_dir
@@ -289,10 +317,10 @@ def test_trend_from_intercept_mapping():
 
 
 # ----------------------------------------------------------------------
-# SARIMAX selection: converged candidates only (7 Oct 2026)
+# SARIMAX selection: converged candidates only
 # ----------------------------------------------------------------------
 def _candidates():
-    # Seoul, 7 Oct 2026 tuning file: lowest MAE did not converge on 48 of 90 folds
+    # Seoul tuning file: lowest MAE did not converge on 48 of 90 folds
     def c(order, sorder, mae, nc):
         return {"order": order, "seasonal_order": sorder, "with_intercept": True, "trend": "c",
                 "status": "ok", "mae_mean": mae, "rmse_mean": mae * 1.3, "non_converged_folds": nc}

@@ -23,10 +23,12 @@ import numpy as np
 import pandas as pd
 from typing import Optional
 from models.base import BaseForecaster
+from models.training_loss import neuralprophet_loss_kwargs
 
 
-# Fixed seed applied immediately before every NeuralProphet model is created.
-_NP_SEED = 42
+# Fixed seed applied immediately before every NeuralProphet model is created
+# (MODEL_SEED of the seed repetitions, revision; unset = 42 as before).
+_NP_SEED = int(os.environ.get("MODEL_SEED") or 42)
 
 
 # ---------------------------------------------------------------------------
@@ -275,7 +277,8 @@ class NeuralProphetForecaster(BaseForecaster):
             daily_seasonality=self.daily_seasonality,
             epochs=self.epochs,
             drop_missing=True,
-            trainer_config={"enable_model_summary": False},
+            trainer_config={"enable_model_summary": False, "accelerator": "cpu"},
+            **neuralprophet_loss_kwargs(),   # TRAIN_LOSS=mae: MAE loss (models/training_loss.py)
         )
 
         for col in covariate_cols:
@@ -414,7 +417,8 @@ class NeuralProphetForecaster_NoWeather(BaseForecaster):
             daily_seasonality=self.daily_seasonality,
             epochs=self.epochs,
             drop_missing=True,
-            trainer_config={"enable_model_summary": False},
+            trainer_config={"enable_model_summary": False, "accelerator": "cpu"},
+            **neuralprophet_loss_kwargs(),   # TRAIN_LOSS=mae: MAE loss (models/training_loss.py)
         )
 
         import torch
@@ -451,3 +455,86 @@ class NeuralProphetForecaster_NoWeather(BaseForecaster):
         super().reset()
         self.model = None
         self._last_train_df = None
+
+
+# ---------------------------------------------------------------------------
+# Covariate variants of Prophet and NeuralProphet (revision: every model with every
+# covariate set). Prophet: covariates as extra regressors (add_regressor), known for the
+# forecast period as for SARIMAX and NeuralProphet.
+# ---------------------------------------------------------------------------
+class ProphetForecaster_Covariates(ProphetForecaster):
+    """Prophet with all covariates (weather + holiday + season) as extra regressors.
+    Tuned with tune_prophet.py --scenario clean_only."""
+
+    def __init__(self, **kwargs):
+        super().__init__(**kwargs)
+        self.name = "Prophet_Covariates"
+        self.use_covariates = True
+        self.regressors = []
+
+    def fit(self, y_train: np.ndarray, X_train: Optional[pd.DataFrame] = None) -> None:
+        _silence_prophet()
+        from prophet import Prophet
+
+        if X_train is None or not isinstance(X_train.index, pd.DatetimeIndex):
+            raise ValueError("ProphetForecaster_Covariates requires X_train with a DatetimeIndex.")
+        self._last_timestamp = X_train.index[-1]
+        self.model = Prophet(
+            yearly_seasonality=self.yearly_seasonality,
+            weekly_seasonality=self.weekly_seasonality,
+            daily_seasonality=self.daily_seasonality,
+            seasonality_mode=self.seasonality_mode,
+            changepoint_prior_scale=self.changepoint_prior_scale,
+            seasonality_prior_scale=self.seasonality_prior_scale,
+            holidays_prior_scale=self.holidays_prior_scale,
+        )
+        # Covariates constant in the training window (e.g. season within the window) carry no
+        # information and make Prophet's regressor standardisation fail: left out (as SARIMAX)
+        self.regressors = [c for c in X_train.columns if X_train[c].nunique(dropna=False) > 1]
+        for c in self.regressors:
+            self.model.add_regressor(c)
+        train_df = pd.DataFrame({"ds": X_train.index, "y": y_train})
+        for c in self.regressors:
+            train_df[c] = X_train[c].to_numpy(dtype=float)
+        with _silence_all_output():
+            self.model.fit(train_df)
+        self._is_fitted = True
+
+    def predict(self, horizon: int, X_future: Optional[pd.DataFrame] = None) -> np.ndarray:
+        if not self._is_fitted:
+            raise RuntimeError("Model must be fitted before predicting.")
+        if X_future is None or not isinstance(X_future.index, pd.DatetimeIndex):
+            raise ValueError("ProphetForecaster_Covariates needs X_future with the covariates.")
+        X_future = X_future.iloc[:horizon]
+        future = pd.DataFrame({"ds": X_future.index})
+        for c in self.regressors:
+            future[c] = X_future[c].to_numpy(dtype=float)
+        with _silence_all_output():
+            forecast = self.model.predict(future)
+        return forecast["yhat"].values
+
+    def reset(self) -> None:
+        super().reset()
+        self.regressors = []
+
+
+class ProphetForecaster_WeatherOnly(ProphetForecaster_Covariates):
+    """Prophet with the weather covariates only, without holiday and season (S2).
+    Tuned with tune_prophet.py --scenario weather_only."""
+
+    weather_only = True
+
+    def __init__(self, **kwargs):
+        super().__init__(**kwargs)
+        self.name = "Prophet_WeatherOnly"
+
+
+class NeuralProphetForecaster_WeatherOnly(NeuralProphetForecaster):
+    """NeuralProphet with the weather covariates only, without holiday and season (S2).
+    Tuned with tune_neuralprophet.py --scenario weather_only."""
+
+    weather_only = True
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.name = "NeuralProphet_WeatherOnly"

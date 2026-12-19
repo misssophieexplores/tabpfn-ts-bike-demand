@@ -4,7 +4,7 @@ Measured NWP forecast-error model (per city).
 Degrades observed weather covariates with forecast errors measured for each
 city from real ECMWF IFS HRES 9 km forecasts (1,828 runs, Mar 2024 - Sep 2026,
 Open-Meteo Single Runs API). The calibration files are built by
-weather/nwp/build_nwp_calibration.py; see weather_methodology.md.
+weather/nwp/build_nwp_calibration.py; see the paper, Section 3.3 and Appendix B.
 
 Default setting (fresh_forecast=True, remove_bias=True): an operator with an
 up-to-date, locally corrected weather forecast.
@@ -85,7 +85,7 @@ How one test window is degraded
    London cut is never below the hour's value). Hours at the cap are not
    affected. mean_preserving_caps=False: mean-preserving before the cut (log
    mean -sigma^2/2), so the cut lowers the average.
-6. Snow depth (since 2 Oct 2026): persistence, i.e. the value of the last
+6. Snow depth: persistence, i.e. the value of the last
    training hour (the issue time) for the whole window; no forecast errors of
    snow depth were measured. Snow depth is not precipitation (no event draw,
    not in the wet-hour share). There is no rain/snow phase correction.
@@ -99,7 +99,7 @@ probability uses the clean training fold's light/strong precipitation mix to
 balance the combined expected misses. Against the Seoul station the raw
 forecast is wet about 2.1 times as often as observed (24 h); against ERA5
 (London, Washington) about 0.8-0.9 times. rain_amount_unbiased=True (config
-default since 4 Oct 2026, only with rain_frequency_unbiased): false alarms
+default, only with rain_frequency_unbiased): false alarms
 also add as much precipitation as misses remove, in expectation. A false
 alarm's amount keeps the measured log SD, rescaled so that its mean after
 the cap is the expected amount of a missed hour at that lead time, from the
@@ -342,7 +342,7 @@ class NWPErrorModel:
         self.rho_miss = float(z["precip_rho_miss"])
         self.rho_fa = float(z["precip_rho_fa"])
         self.hit_phi = float(z["precip_hit_phi"])
-        # per time of year [12, lead] (calibration files from 2 Oct 2026 on)
+        # per time of year [12, lead] (current calibration files)
         if "precip_miss_rate_seasonal" in z.files:
             self.season_doy = z["precip_season_doy"].astype(float)
             self.miss_rate_seasonal = z["precip_miss_rate_seasonal"]
@@ -369,11 +369,18 @@ class NWPErrorModel:
         self._hour = self.run_init.hour.to_numpy()
 
     # ------------------------------------------------------------------
-    def candidate_runs(self, start_hour, dayofyear, leads, season_days=30):
+    def candidate_runs(self, start_hour, dayofyear, leads, season_days=30, known_by=None):
         """Runs starting at `start_hour` (UTC), start day of year within
         +/- season_days of `dayofyear` (any year) and complete errors at
-        `leads`. The window is widened (x2) until a run is found."""
+        `leads`. The window is widened (x2) until a run is found.
+        known_by (UTC Timestamp or None): only runs whose errors at `leads`
+        were all known by then (run start + largest lead <= known_by), i.e.
+        no forecast error from the test window itself or later (data whose
+        period overlaps the calibration runs, 2024-2025)."""
         complete = np.isfinite(self.tqw_errors[:, leads, :]).all(axis=(1, 2))
+        if known_by is not None:
+            last_valid = self.run_init + pd.to_timedelta(int(np.max(leads)), unit="h")
+            complete &= np.asarray(last_valid <= pd.Timestamp(known_by))
         same_hour = self._hour == start_hour
         d = np.abs(self._doy - dayofyear)
         d = np.minimum(d, 366 - d)
@@ -385,7 +392,8 @@ class NWPErrorModel:
             days *= 2
         if len(idx) == 0:
             raise RuntimeError(f"no complete ECMWF run for start hour {start_hour} UTC "
-                               f"and lead times {leads.min()}..{leads.max()} h in {self.path.name}")
+                               f"and lead times {leads.min()}..{leads.max()} h in {self.path.name}"
+                               + (f" known by {known_by}" if known_by is not None else ""))
         return idx, days
 
     # ------------------------------------------------------------------
@@ -393,9 +401,13 @@ class NWPErrorModel:
                 noise_scale=1.0, run_hours=(0, 12), delay_h=6,
                 season_days=30, fresh_forecast=True, remove_bias=True, seasonal_rain=True,
                 rain_intensity_dependent=False, rain_frequency_unbiased=False,
-                rain_amount_unbiased=False, mean_preserving_caps=False):
+                rain_amount_unbiased=False, mean_preserving_caps=False, past_runs_only=False):
         """
-        Degrade one test window. Returns (degraded DataFrame, info dict).
+        Degrade one test window.
+        past_runs_only: replay (and take the bias from) only runs whose errors
+        were known when the demand forecast is issued (first hour - 1 h); for
+        data inside the calibration period (2024-2025). The aggregate rain,
+        solar and visibility statistics still come from all runs. Returns (degraded DataFrame, info dict).
         df rows must be the consecutive test hours, times_utc their UTC times.
         fresh_forecast / remove_bias / seasonal_rain /
         rain_intensity_dependent / rain_frequency_unbiased /
@@ -412,7 +424,12 @@ class NWPErrorModel:
         else:
             start, leads = run_init_and_leads(times_utc, run_hours, delay_h)
             start_hour = start.hour
-        cand, days = self.candidate_runs(start_hour, start.dayofyear, leads, season_days)
+        known_by = None
+        if past_runs_only:
+            known_by = pd.Timestamp(times_utc[0]) - pd.Timedelta(hours=1)
+            if known_by.tzinfo is not None:      # run_init is naive UTC
+                known_by = known_by.tz_convert("UTC").tz_localize(None)
+        cand, days = self.candidate_runs(start_hour, start.dayofyear, leads, season_days, known_by)
         k = int(cand[rng.integers(len(cand))])
         e_tqw = self.tqw_errors[k][leads, :]                      # [n, 3]
         if remove_bias:
@@ -509,6 +526,7 @@ class NWPErrorModel:
                     forecast_start_utc=str(start), start_hour_utc=int(start_hour),
                     lead_first=int(leads[0]), lead_last=int(leads[-1]),
                     replayed_run_utc=str(self.run_init[k]), n_candidate_runs=int(len(cand)),
+                    past_runs_only=bool(past_runs_only),
                     season_window_days=int(days))
         return out, info
 

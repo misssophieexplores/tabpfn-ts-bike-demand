@@ -48,6 +48,39 @@ def trend_from_intercept(
     )
 
 
+# Failed fits of the state-space models (ARIMA, SARIMAX): one fixed rule, applied to every window.
+# A window's fit has failed if fitting raises a numerical error (np.linalg.LinAlgError) or if its
+# forecast is not finite or exceeds FAILED_FIT_FACTOR times the largest absolute demand of the lookback
+# window (a diverged optimisation; seen in 5 of 1,456 ARIMA windows of Washington 2024-2025, h = 6).
+# A failed window gets the weekly Seasonal Naive forecast (lag 168), the benchmark of the MASE, as the
+# fallback model of benchmark libraries do (e.g. StatsForecast's fallback_model). Each fallback is printed
+# with the tag [FAILED FIT -> SEASONAL NAIVE]; count them in the log, or in the forecasts files
+# (forecast = demand 168 h earlier).
+FAILED_FIT_FACTOR = 10
+FALLBACK_PERIOD = 168
+
+
+def weekly_naive_forecast(y_train: np.ndarray, horizon: int, period: int = FALLBACK_PERIOD) -> np.ndarray:
+    """Weekly Seasonal Naive forecast: the demand of the same hour one week earlier (as Seasonal_Naive_Weekly)."""
+    pattern = np.asarray(y_train, dtype=float)[-period:]
+    return np.tile(pattern, int(np.ceil(horizon / period)))[:horizon]
+
+
+def guarded_forecast(name: str, forecast, y_train: np.ndarray, horizon: int, reason: str = "") -> np.ndarray:
+    """The model's forecast, or the weekly Seasonal Naive forecast if the fit has failed (see above)."""
+    limit = FAILED_FIT_FACTOR * float(np.nanmax(np.abs(np.asarray(y_train, dtype=float))))
+    if not reason:
+        f = np.asarray(forecast, dtype=float)
+        if not np.all(np.isfinite(f)):
+            reason = "forecast not finite"
+        elif np.max(np.abs(f)) > limit:
+            reason = f"forecast {np.max(np.abs(f)):.4g} > {FAILED_FIT_FACTOR} x max demand of the lookback window"
+        else:
+            return f
+    print(f"[FAILED FIT -> SEASONAL NAIVE] {name}: {reason}")
+    return weekly_naive_forecast(y_train, horizon)
+
+
 class SeasonalNaiveForecaster(BaseForecaster):
     """
     Seasonal naive baseline.
@@ -56,7 +89,7 @@ class SeasonalNaiveForecaster(BaseForecaster):
     For hourly data with daily seasonality, uses lag 24.
     """
     
-    def __init__(self, seasonal_period: int = 24):
+    def __init__(self, seasonal_period: int = 24, name: str = "Seasonal_Naive"):
         """
         Initialize seasonal naive forecaster.
         
@@ -64,8 +97,11 @@ class SeasonalNaiveForecaster(BaseForecaster):
         -----------
         seasonal_period : int
             Seasonal period (24 for daily pattern in hourly data)
+        name : str
+            Model name: "Seasonal_Naive" (lag 24) or "Seasonal_Naive_Weekly"
+            (lag 168, the v8 baseline)
         """
-        super().__init__("Seasonal_Naive", use_covariates=False)
+        super().__init__(name, use_covariates=False)
         self.seasonal_period = seasonal_period
         self.y_train = None
         
@@ -119,19 +155,23 @@ class ARIMAForecaster(BaseForecaster):
         self.model_fit = None
         
     def fit(self, y_train: np.ndarray, X_train: Optional[pd.DataFrame] = None) -> None:
-        """Fit ARIMA model"""
+        """Fit ARIMA model (a numerical error marks the window as a failed fit; see guarded_forecast)."""
+        self.y_train = np.asarray(y_train, dtype=float).copy()
+        self._fit_error = ""
         self.model = ARIMA(y_train, order=self.order, trend=self.trend)
-        self.model_fit = self.model.fit()
+        try:
+            self.model_fit = self.model.fit()
+        except np.linalg.LinAlgError as e:
+            self.model_fit, self._fit_error = None, f"fit failed ({e})"
         self._is_fitted = True
-        
+
     def predict(self, horizon: int, X_future: Optional[pd.DataFrame] = None) -> np.ndarray:
-        """Generate ARIMA forecast"""
+        """ARIMA forecast; the weekly Seasonal Naive forecast if the fit has failed (guarded_forecast)."""
         if not self._is_fitted:
             raise RuntimeError("Model must be fitted before predicting")
-            
-        forecast = self.model_fit.forecast(steps=horizon)
-        return np.array(forecast)
-    
+        forecast = None if self.model_fit is None else self.model_fit.forecast(steps=horizon)
+        return guarded_forecast(self.name, forecast, self.y_train, horizon, self._fit_error)
+
     def reset(self) -> None:
         """Reset model state"""
         super().reset()
@@ -205,6 +245,8 @@ class SARIMAXForecaster(BaseForecaster):
         
         Creates proper datetime index to eliminate statsmodels warnings.
         """
+        self.y_train = np.asarray(y_train, dtype=float).copy()
+        self._fit_error = ""
         datetime_index = self._create_datetime_index(len(y_train))
         self._train_index = datetime_index
         y_series = pd.Series(y_train, index=datetime_index, name='y')
@@ -233,7 +275,12 @@ class SARIMAXForecaster(BaseForecaster):
             enforce_stationarity=False,
             enforce_invertibility=False
         )
-        self.model_fit = self.model.fit(disp=False, maxiter=1000, method='lbfgs')
+        try:
+            self.model_fit = self.model.fit(disp=False, maxiter=1000, method='lbfgs')
+        except np.linalg.LinAlgError as e:   # a failed fit (guarded_forecast)
+            self.model_fit, self._fit_error = None, f"fit failed ({e})"
+            self._is_fitted = True
+            return
 
         if not self.model_fit.mle_retvals['converged']:
             warnings.warn(f"SARIMAX did not converge — results may be unreliable")
@@ -269,8 +316,10 @@ class SARIMAXForecaster(BaseForecaster):
             else:
                 X_future = None
             
+        if self.model_fit is None:          # failed fit: weekly Seasonal Naive forecast (guarded_forecast)
+            return guarded_forecast(self.name, None, self.y_train, horizon, self._fit_error)
         forecast = self.model_fit.forecast(steps=horizon, exog=X_future)
-        return np.array(forecast)
+        return guarded_forecast(self.name, forecast, self.y_train, horizon)
     
     def reset(self) -> None:
         """Reset model state"""
@@ -280,3 +329,27 @@ class SARIMAXForecaster(BaseForecaster):
         self.exog_cols = None
         self._exog_sd = None
         self._train_index = None
+
+
+# ---------------------------------------------------------------------------
+# Covariate variants of SARIMAX (revision: every model with every covariate set)
+# ---------------------------------------------------------------------------
+class SARIMAXForecaster_NoWeather(SARIMAXForecaster):
+    """SARIMAX without covariates (S1): the same seasonal ARIMA, no exogenous regressors.
+    Tuned with tune_sarimax.py --scenario no_weather."""
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.name = "SARIMAX_NoWeather"
+        self.use_covariates = False
+
+
+class SARIMAXForecaster_WeatherOnly(SARIMAXForecaster):
+    """SARIMAX with the weather covariates only, without holiday and season (S2).
+    Tuned with tune_sarimax.py --scenario weather_only."""
+
+    weather_only = True
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.name = "SARIMAX_WeatherOnly"

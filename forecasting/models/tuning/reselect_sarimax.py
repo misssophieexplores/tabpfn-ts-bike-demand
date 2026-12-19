@@ -4,7 +4,7 @@ selection rule (arima_search.select_candidate, require_converged=True): the
 lowest mean MAE among the candidates whose optimizer converged on every tune
 fold. Nothing is refitted: the candidates, their 90-fold MAEs and their
 convergence counts come from the tuning file, which tune_sarimax.py wrote
-before the rule existed (7 Oct 2026).
+before the rule existed.
 
 The new params file keeps every field of the source file (city, scenario,
 tuning period, covariates, all candidates), with the selected order and

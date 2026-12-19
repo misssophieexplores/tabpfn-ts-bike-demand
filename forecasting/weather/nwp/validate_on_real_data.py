@@ -19,7 +19,7 @@ much the number varies by chance with one seed. With the default settings
 (nwp_mean_preserving_caps, nwp_rain_amount_unbiased) the expected changes
 are 0 / x1, except humidity at exactly 100 % and calm wind (at their bounds)
 and visibility at its cap; a number within its (+/-) of 0 / x1 is
-consistent with no bias (ARCHITECTURE.md, Known Limitation 24).
+consistent with no bias (paper, Appendix B).
 
 Run from the folder that contains data/ (as the experiments). Seed: SEED=42 (default).
 """
@@ -34,8 +34,9 @@ from weather.weather_processor import WeatherProcessor
 from weather.nwp_error_model import load_error_model
 
 rows = []
-for city, mod in [("seoul", "config_seoul"), ("london", "config_london"), ("washington", "config_washington")]:
-    cfg = importlib.import_module(mod).get_config()
+from cities import CITY_NAMES, get_config  # noqa: E402
+for city in CITY_NAMES:
+    cfg = get_config(city)
     df = pd.read_csv(f"data/{cfg.data_filename}")
     df[cfg.date_col] = pd.to_datetime(df[cfg.date_col])
     df = df.sort_values(cfg.date_col, kind="stable").drop_duplicates(cfg.date_col).reset_index(drop=True)

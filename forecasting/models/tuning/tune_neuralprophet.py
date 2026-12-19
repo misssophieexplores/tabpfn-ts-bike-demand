@@ -45,11 +45,13 @@ from typing import Dict, List, Optional, Tuple
 import numpy as np
 import pandas as pd
 
+from cities import ALL_CITY_NAMES, CITY_NAMES
 from config import ForecastConfig
-from evaluation.cv import TimeSeriesCV
+from evaluation.cv import TimeSeriesCV, stat_horizon_tag, stat_tuning_folds
 from evaluation.metrics import MetricsCalculator
 from run_experiments import load_and_prepare_data
 from provenance import check_output_dir, save_params_json
+from models.training_loss import neuralprophet_loss_kwargs, train_loss
 
 
 # Fixed seed applied immediately before every NeuralProphet model is created.
@@ -90,10 +92,13 @@ def select_covariates(config: ForecastConfig, df: pd.DataFrame, scenario: str) -
         return []
     if scenario == "all_weather":
         return [c for c in config.weather_covariates if c in df.columns]
+    if scenario == "weather_only":
+        # weather without holiday and season (NeuralProphet_WeatherOnly)
+        return [c for c in config.weather_degradation_mapping.keys() if c in df.columns]
     # clean_only
     missing = [c for c in config.weather_degradation_mapping if c not in df.columns]
     if missing:
-        raise ValueError(f"data file has no column(s) {missing}: replace the data folder (2 Oct 2026)")
+        raise ValueError(f"data file has no column(s) {missing}: replace the data folder")
     covariates = [c for c in config.weather_degradation_mapping.keys() if c in df.columns]
     for col in [config.holiday_col, config.season_col]:
         if col and col in df.columns:
@@ -121,10 +126,11 @@ def _build_model(n_lags: int, n_forecasts: int, learning_rate: float):
         seasonality_mode="multiplicative",
         epochs=None,
         drop_missing=True,
+        **neuralprophet_loss_kwargs(),   # TRAIN_LOSS=mae: MAE loss (models/training_loss.py)
     )
     try:
         set_random_seed(NP_SEED)
-        return NeuralProphet(**kwargs, trainer_config={"enable_model_summary": False})
+        return NeuralProphet(**kwargs, trainer_config={"enable_model_summary": False, "accelerator": "cpu"})
     except TypeError:
         set_random_seed(NP_SEED)
         model = NeuralProphet(**kwargs)
@@ -245,13 +251,12 @@ def tune_neuralprophet(
     # Only tune on pre-cutoff data — never touch the held-out test period
     cutoff_date = cv.get_cutoff_date(df)
     tune_df = df[df[config.date_col] <= cutoff_date].copy()
-    splits = cv.split(tune_df, config.tune_horizon)
+    # 24 h: the main tuning; another TUNE_HORIZON: the windows of the XGBoost tuning at that horizon
+    splits, tune_fold_range = stat_tuning_folds(cv, tune_df, config, cutoff_date)
 
     if len(splits) == 0:
         raise RuntimeError("No CV splits available for the given horizon/config.")
 
-    # Last config.tune_folds folds, without fully imputed test windows
-    tune_fold_range = cv.tune_fold_indices(splits)
     if not tune_fold_range:
         raise RuntimeError("No scored tune folds available.")
 
@@ -330,7 +335,9 @@ def tune_neuralprophet(
     return {
         "city": city,
         "scenario": scenario,
-        "n_train_samples": config.n_train_samples,
+        "n_train_samples": config.n_train_samples, "history_hours": config.history_hours,
+        "tune_horizon": int(config.tune_horizon),
+        "train_loss": train_loss(),
         "tuning_period": cv.get_tuning_period(tune_df),
         "n_lags": int(best_params["n_lags"]),
         "neuralprophet_params": {"learning_rate": best_params["learning_rate"]},
@@ -351,26 +358,27 @@ def tune_neuralprophet(
     }
 
 
+def _htag(params: dict) -> str:
+    """'' for the 24-h tuning, '_h<H>' for another tuning horizon"""
+    h = int(params.get("tune_horizon", 24))
+    return "" if h == 24 else f"_h{h}"
+
+
 def save_results(params: dict, output_dir: str) -> Path:
     out_dir = Path(output_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
     timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-    city, scenario, n_train = params["city"], params["scenario"], params["n_train_samples"]
+    city, scenario, n_train = params["city"], params["scenario"], params.get("history_hours", params["n_train_samples"])
     output_file = (
-        out_dir / f"neuralprophet_best_params_{city}_{scenario}_{n_train}_{timestamp}.json"
+        out_dir / f"neuralprophet_best_params_{city}_{scenario}_{n_train}{_htag(params)}_{timestamp}.json"
     )
     # complete JSON printed to the log first (restorable if the write fails)
     return save_params_json(params, output_file)
 
 
 def run_city(city: str, args) -> None:
-    if city == "seoul":
-        from config_seoul import get_config
-    elif city == "london":
-        from config_london import get_config
-    elif city == "washington":
-        from config_washington import get_config
-    config = get_config()
+    from cities import get_config
+    config = get_config(city)
 
     n_lags_options = [int(x.strip()) for x in args.n_lags_options.split(",") if x.strip()]
 
@@ -401,10 +409,10 @@ def run_city(city: str, args) -> None:
 def main() -> None:
     parser = argparse.ArgumentParser(description="Tune NeuralProphet (random search)")
     parser.add_argument("--city", type=str,
-                        choices=["seoul", "london", "washington"], default=None,
+                        choices=ALL_CITY_NAMES, default=None,
                         help="City to tune (default: all cities)")
     parser.add_argument("--scenario", type=str,
-                        choices=["clean_only", "all_weather", "no_weather"],
+                        choices=["clean_only", "all_weather", "no_weather", "weather_only"],
                         default="clean_only",
                         help="Covariate set (default: clean_only)")
     parser.add_argument("--trials", type=int, default=20,
@@ -420,7 +428,7 @@ def main() -> None:
     # A read-only output folder must stop the job now, not after hours of tuning
     check_output_dir(args.output_dir)
 
-    cities = [args.city] if args.city else ["seoul", "london", "washington"]
+    cities = [args.city] if args.city else CITY_NAMES
     for city in cities:
         print("\n" + "=" * 70)
         print(f"TUNING NEURALPROPHET FOR: {city.upper()}")

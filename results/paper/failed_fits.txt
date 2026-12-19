@@ -1,0 +1,193 @@
+                                                                                      windows  would_fail  fallback_used
+version               model               city                 scenario      horizon                                    
+r1y25base_2184h_rep0  ARIMA               london_2024_2025     clean_only    6           1456           0              0
+                                                                             24           364           0              0
+                                                                             48           182           0              0
+                                                                             168           52           0              0
+                                          seoul_2024_2025      clean_only    6           1456           0              0
+                                                                             24           364           0              0
+                                                                             48           182           0              0
+                                                                             168           52           0              0
+                                          washington_2024_2025 clean_only    6           1456           0              5
+                                                                             24           364           0              0
+                                                                             48           182           0              0
+                                                                             168           52           0              0
+                      SARIMAX             london_2024_2025     clean_only    6           1456           0              0
+                                                                             24           364           0              0
+                                                                             48           182           0              0
+                                                                             168           52           0              0
+                                                               degraded      6           1456           0              0
+                                                                             24           364           0              0
+                                                                             48           182           0              0
+                                                                             168           52           0              0
+                                                               degraded_x150 6           1456           0              0
+                                                                             24           364           0              0
+                                                                             48           182           0              0
+                                                                             168           52           0              0
+                                          seoul_2024_2025      clean_only    6           1456           0              0
+                                                                             24           364           0              0
+                                                                             48           182           0              0
+                                                                             168           52           0              0
+                                                               degraded      6           1456           0              0
+                                                                             24           364           0              0
+                                                                             48           182           0              0
+                                                                             168           52           0              0
+                                                               degraded_x150 6           1456           0              0
+                                                                             24           364           0              0
+                                                                             48           182           0              0
+                                                                             168           52           0              0
+                                          washington_2024_2025 clean_only    6           1456           0              0
+                                                                             24           364           0              0
+                                                                             48           182           0              0
+                                                                             168           52           0              0
+                                                               degraded      6           1456           0              0
+                                                                             24           364           0              0
+                                                                             48           182           0              0
+                                                                             168           52           0              0
+                                                               degraded_x150 6           1456           0              0
+                                                                             24           364           0              0
+                                                                             48           182           0              0
+                                                                             168           52           0              0
+r1y25covL_2184h_rep0  SARIMAX_NoWeather   london_2024_2025     clean_only    24           364           0              0
+                                                                             48           182           0              0
+                                                                             168           52           0              0
+                                          seoul_2024_2025      clean_only    6           1456           0              0
+                                                                             24           364           0              0
+                                                                             48           182           0              0
+                                                                             168           52           0              0
+                                          washington_2024_2025 clean_only    24           364           0              0
+                                                                             48           182           0              0
+                                                                             168           52           0              0
+                      SARIMAX_WeatherOnly london_2024_2025     clean_only    24           364           0              0
+                                                                             48           182           0              0
+                                                                             168           52           0              0
+                                          seoul_2024_2025      clean_only    6           1456           0              0
+                                                                             24           364           0              0
+                                                                             48           182           0              0
+                                                                             168           52           0              0
+                                          washington_2024_2025 clean_only    24           364           0              0
+                                                                             48           182           0              0
+                                                                             168           52           0              0
+r1y25cov_2184h_rep0   SARIMAX_NoWeather   london_2024_2025     clean_only    6           1456           0              0
+                                          washington_2024_2025 clean_only    6           1456           0              0
+                      SARIMAX_WeatherOnly london_2024_2025     clean_only    6           1456           0              0
+                                          washington_2024_2025 clean_only    6           1456           0              0
+r1y25mae_2184h_rep0   SARIMAX             london_2024_2025     degraded_x200 24           364           0              0
+                                          washington_2024_2025 degraded_x200 24           364           0              0
+r1y25mae_2184h_rep1   SARIMAX             london_2024_2025     degraded      24           364           0              0
+                                                               degraded_x150 24           364           0              0
+                                                               degraded_x200 24           364           0              0
+                                          washington_2024_2025 degraded      24           364           0              0
+                                                               degraded_x150 24           364           0              0
+                                                               degraded_x200 24           364           0              0
+r1y25mae_2184h_rep2   SARIMAX             london_2024_2025     degraded      24           364           0              0
+                                                               degraded_x150 24           364           0              0
+                                                               degraded_x200 24           364           0              0
+                                          washington_2024_2025 degraded      24           364           0              0
+                                                               degraded_x150 24           364           0              0
+                                                               degraded_x200 24           364           0              0
+r1y25perhL_2184h_rep0 ARIMA               seoul_2024_2025      clean_only    48           182           0              0
+                                                                             168           52           0              0
+                                          washington_2024_2025 clean_only    48           182           0              0
+                                                                             168           52           0              1
+r1y25perh_2184h_rep0  SARIMAX             london_2024_2025     clean_only    6           1456           0              0
+                                                                             48           182           0              0
+                                                                             168           52           0              0
+                                                               degraded      6           1456           0              0
+                                                                             48           182           0              0
+                                                                             168           52           0              0
+                                                               degraded_x150 6           1456           0              0
+                                                                             48           182           0              0
+                                                                             168           52           0              0
+                                                               degraded_x200 6           1456           0              0
+                                                                             48           182           0              0
+                                                                             168           52           0              0
+                                          seoul_2024_2025      clean_only    6           1456           0              0
+                                                                             48           182           0              0
+                                                                             168           52           0              0
+                                                               degraded      6           1456           0              0
+                                                                             48           182           0              0
+                                                                             168           52           0              0
+                                                               degraded_x150 6           1456           0              0
+                                                                             48           182           0              0
+                                                                             168           52           0              0
+                                                               degraded_x200 6           1456           0              0
+                                                                             48           182           0              0
+                                                                             168           52           0              0
+                                          washington_2024_2025 clean_only    6           1456           0              0
+                                                                             48           182           0              0
+                                                                             168           52           0              0
+                                                               degraded      6           1456           0              0
+                                                                             48           182           0              0
+                                                                             168           52           0              0
+                                                               degraded_x150 6           1456           0              0
+                                                                             48           182           0              0
+                                                                             168           52           0              0
+                                                               degraded_x200 6           1456           0              0
+                                                                             48           182           0              0
+                                                                             168           52           0              0
+r1y25perh_2184h_rep1  SARIMAX             london_2024_2025     degraded      6           1456           0              0
+                                                                             48           182           0              0
+                                                                             168           52           0              0
+                                                               degraded_x150 6           1456           0              0
+                                                                             48           182           0              0
+                                                                             168           52           0              0
+                                                               degraded_x200 6           1456           0              0
+                                                                             48           182           0              0
+                                                                             168           52           0              0
+                                          seoul_2024_2025      degraded      6           1456           0              0
+                                                                             48           182           0              0
+                                                                             168           52           0              0
+                                                               degraded_x150 6           1456           0              0
+                                                                             48           182           0              0
+                                                                             168           52           0              0
+                                                               degraded_x200 6           1456           0              0
+                                                                             48           182           0              0
+                                                                             168           52           0              0
+                                          washington_2024_2025 degraded      6           1456           0              0
+                                                                             48           182           0              0
+                                                                             168           52           0              0
+                                                               degraded_x150 6           1456           0              0
+                                                                             48           182           0              0
+                                                                             168           52           0              0
+                                                               degraded_x200 6           1456           0              0
+                                                                             48           182           0              0
+                                                                             168           52           0              0
+r1y25perh_2184h_rep2  SARIMAX             london_2024_2025     degraded      6           1456           0              0
+                                                                             48           182           0              0
+                                                                             168           52           0              0
+                                                               degraded_x150 6           1456           0              0
+                                                                             48           182           0              0
+                                                                             168           52           0              0
+                                                               degraded_x200 6           1456           0              0
+                                                                             48           182           0              0
+                                                                             168           52           0              0
+                                          seoul_2024_2025      degraded      6           1456           0              0
+                                                                             48           182           0              0
+                                                                             168           52           0              0
+                                                               degraded_x150 6           1456           0              0
+                                                                             48           182           0              0
+                                                                             168           52           0              0
+                                                               degraded_x200 6           1456           0              0
+                                                                             48           182           0              0
+                                                                             168           52           0              0
+                                          washington_2024_2025 degraded      6           1456           0              0
+                                                                             48           182           0              0
+                                                                             168           52           0              0
+                                                               degraded_x150 6           1456           0              0
+                                                                             48           182           0              0
+                                                                             168           52           0              0
+                                                               degraded_x200 6           1456           0              0
+                                                                             48           182           0              0
+                                                                             168           52           0              0
+
+Total: 93236 windows, would fail 0, fallback used 6
+
+Windows:
+              version model                 city   scenario  horizon  fold        status max |forecast|     limit
+ r1y25base_2184h_rep0 ARIMA washington_2024_2025 clean_only        6   450 fallback used           2690  3.18e+04
+ r1y25base_2184h_rep0 ARIMA washington_2024_2025 clean_only        6   517 fallback used            964  3.18e+04
+ r1y25base_2184h_rep0 ARIMA washington_2024_2025 clean_only        6   657 fallback used           1372  3.18e+04
+ r1y25base_2184h_rep0 ARIMA washington_2024_2025 clean_only        6  1139 fallback used           2193 2.827e+04
+ r1y25base_2184h_rep0 ARIMA washington_2024_2025 clean_only        6  1171 fallback used           1995 2.827e+04
+r1y25perhL_2184h_rep0 ARIMA washington_2024_2025 clean_only      168    35 fallback used           2677 2.894e+04

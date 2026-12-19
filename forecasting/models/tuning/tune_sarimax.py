@@ -9,7 +9,7 @@ Procedure (shared with tune_arima.py, see arima_search.py):
      experiments, same covariates) on ALL tune folds (same folds as XGBoost
      and Prophet) and scored on the next tune_horizon hours; the lowest mean
      MAE among the candidates whose optimizer converged on every tune fold
-     is selected (since 7 Oct 2026; --allow-non-converged: lowest mean MAE
+     is selected (--allow-non-converged: lowest mean MAE
      of all candidates, the rule before)
 
 Covariates are the experiment's columns for --scenario (WeatherProcessor):
@@ -40,6 +40,7 @@ from datetime import datetime
 
 import pandas as pd
 
+from cities import ALL_CITY_NAMES, CITY_NAMES
 from config import ForecastConfig
 from run_experiments import load_and_prepare_data
 from provenance import check_output_dir, save_params_json
@@ -92,7 +93,8 @@ def tune_sarimax(
     return {
         'city': city,
         'scenario': scenario,
-        'n_train_samples': config.n_train_samples,
+        'n_train_samples': config.n_train_samples, 'history_hours': config.history_hours,
+        'tune_horizon': int(config.tune_horizon),
         'tuning_period': result['tuning_period'],
         'order': result['order'],
         'seasonal_order': result['seasonal_order'],
@@ -104,24 +106,25 @@ def tune_sarimax(
     }
 
 
+def _htag(params: dict) -> str:
+    """'' for the 24-h tuning, '_h<H>' for another tuning horizon"""
+    h = int(params.get("tune_horizon", 24))
+    return "" if h == 24 else f"_h{h}"
+
+
 def save_results(params: dict, output_dir: str = '.') -> Path:
     output_dir = Path(output_dir)
     output_dir.mkdir(parents=True, exist_ok=True)
     timestamp = datetime.now().strftime('%Y%m%d_%H%M%S')
-    city, scenario, n_train = params['city'], params['scenario'], params['n_train_samples']
-    output_file = output_dir / f'sarimax_best_params_{city}_{scenario}_{n_train}_{timestamp}.json'
+    city, scenario, n_train = params['city'], params['scenario'], params.get('history_hours', params['n_train_samples'])
+    output_file = output_dir / f'sarimax_best_params_{city}_{scenario}_{n_train}{_htag(params)}_{timestamp}.json'
     # complete JSON printed to the log first (restorable if the write fails)
     return save_params_json(params, output_file)
 
 
 def run_city(city: str, args) -> None:
-    if city == 'seoul':
-        from config_seoul import get_config
-    elif city == 'london':
-        from config_london import get_config
-    elif city == 'washington':
-        from config_washington import get_config
-    config = get_config()
+    from cities import get_config
+    config = get_config(city)
 
     df, _ = load_and_prepare_data(config)
     print(f"Loaded {len(df)} observations for {city}")
@@ -135,9 +138,9 @@ def run_city(city: str, args) -> None:
 
 def main():
     parser = argparse.ArgumentParser(description='Tune SARIMAX order (auto_arima candidates, MAE selection)')
-    parser.add_argument('--city', type=str, choices=['seoul', 'london', 'washington'],
+    parser.add_argument('--city', type=str, choices=ALL_CITY_NAMES,
                         default=None, help='City to tune (default: all cities)')
-    parser.add_argument('--scenario', type=str, choices=['clean_only', 'all_weather'],
+    parser.add_argument('--scenario', type=str, choices=['clean_only', 'all_weather', 'no_weather', 'weather_only'],
                         default='clean_only', help='Covariate set (default: clean_only)')
     parser.add_argument('--seasonal-period', type=int, default=24, help='Seasonal period (default: 24)')
     parser.add_argument('--search-folds', type=int, default=6,
@@ -145,13 +148,13 @@ def main():
                              'folds (default: 6); candidates are scored on all tune folds')
     parser.add_argument('--allow-non-converged', action='store_true',
                         help='Select the lowest mean MAE of all candidates, also ones whose '
-                             'optimizer did not converge on every tune fold (rule before 7 Oct 2026)')
+                             'optimizer did not converge on every tune fold (earlier rule)')
     parser.add_argument('--output-dir', type=str, default='results/tuning', help='Directory to save results')
     args = parser.parse_args()
     # A read-only output folder must stop the job now, not after hours of tuning
     check_output_dir(args.output_dir)
 
-    cities = [args.city] if args.city else ['seoul', 'london', 'washington']
+    cities = [args.city] if args.city else CITY_NAMES
 
     for city in cities:
         print("\n" + "="*70)

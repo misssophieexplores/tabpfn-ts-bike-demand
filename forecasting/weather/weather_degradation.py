@@ -9,10 +9,10 @@ This module holds the "literature" error model (config.degradation_model =
 statistics, the same for every city. The default model is the per-city
 measured model in nwp_error_model.py ("nwp_measured"); it uses
 prepare_degradation_parameters() from here.
-See weather_methodology.md for detailed documentation and validation evidence.
+Documentation and validation: the paper, Section 3.3 and Appendix B.
 
-Version: 1.5.0 (2 Oct 2026: one total-precipitation column per city; snow
-depth by persistence; rain/snow phase correction removed)
+Version: 1.5.0 (one total-precipitation column per city; snow depth by
+persistence; no rain/snow phase correction)
 """
 
 import numpy as np
@@ -150,7 +150,7 @@ def degrade_weather_forecast(actual_value, variable_type, horizon_hours,
     
     Notes
     -----
-    **Validation Status** (see weather_methodology.md for details):
+    **Validation Status** (paper, Appendix B):
     
     - **Temperature**: VALIDATED - ECMWF TM 918 (2024), meteoblue (2017)
       σ(24h) = 1.2°C, σ(168h) = 3.8°C
@@ -193,8 +193,7 @@ def degrade_weather_forecast(actual_value, variable_type, horizon_hours,
     - Below the shortest verified lead time of the sources (12-24 h) the
       error formulas are extrapolated
     
-    For detailed methodology, validation evidence, and references, see:
-    weather_methodology.md
+    For the methodology, validation and references, see the paper, Section 3.3 and Appendix B.
     
     Examples
     --------
@@ -465,7 +464,7 @@ def _degrade_precipitation_hours(precip, lead_times, wet_fraction, rng, false_al
                                  noise_scale=1.0):
     """
     Event-detection and magnitude errors for all precipitation columns
-    together: one draw per hour (since 2 Oct 2026 every city has one
+    together: one draw per hour (every city has one
     total-precipitation column).
 
     - Dry hour (all columns 0): false alarm with probability
@@ -501,13 +500,13 @@ def degrade_weather_dataset(df, horizon_hours, degradation_params,
     Apply forecast degradation to all weather variables in a dataset.
     
     All variables are degraded independently. The precipitation columns
-    (since 2 Oct 2026 one total-precipitation column per city) together are
+    (one total-precipitation column per city) together are
     one precipitation variable: one event-detection draw per hour and, for a
     detected event, one magnitude multiplier applied to every non-zero
     precipitation column; a false-alarm amount goes to the first
     precipitation column. Snow depth (type 'snow_depth') is not
     precipitation: it gets the persistence forecast (persistence_forecast()).
-    There is no rain/snow phase correction (removed 2 Oct 2026).
+    There is no rain/snow phase correction.
 
     Parameters
     ----------

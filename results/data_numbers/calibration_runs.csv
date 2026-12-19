@@ -1,0 +1,4 @@
+city,calibration_file,runs_total,first_run,last_run,runs_complete_1_192h
+seoul_2024_2025,weather/nwp/calibration/seoul_2024_2025.npz,1949,2024-03-14 00:00:00,2026-11-13 12:00:00,1943
+london_2024_2025,weather/nwp/calibration/london.npz,1828,2024-03-14 00:00:00,2026-09-16 12:00:00,1817
+washington_2024_2025,weather/nwp/calibration/washington.npz,1828,2024-03-14 00:00:00,2026-09-16 12:00:00,1817

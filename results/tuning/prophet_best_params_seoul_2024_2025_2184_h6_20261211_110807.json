@@ -1,0 +1,54 @@
+{
+  "city": "seoul_2024_2025",
+  "n_train_samples": 720,
+  "history_hours": 2184,
+  "tune_horizon": 6,
+  "tuning_period": {
+    "first_timestamp": "2024-01-01T00:00:00",
+    "last_timestamp": "2025-01-01T23:00:00"
+  },
+  "prophet_params": {
+    "changepoint_prior_scale": 0.06208151674064551,
+    "seasonality_prior_scale": 0.16563823126217705,
+    "seasonality_mode": "multiplicative"
+  },
+  "tuning": {
+    "search_type": "random_search",
+    "trials": 50,
+    "tune_folds": 91,
+    "seed": 42,
+    "metric_optimized": "MAE",
+    "best_tune_mae_mean": 1592.2626526447484,
+    "best_tune_rmse_mean": 1941.1207046926395
+  },
+  "mae_mean": 1592.2626526447484,
+  "mae_std": 1206.3601857770934,
+  "rmse_mean": 1941.1207046926395,
+  "rmse_std": 1366.5757313180504,
+  "validation_folds": 91,
+  "provenance": {
+    "git_commit": "316dbca18a37e4a4977d70e8ad84f16cb5e6519c",
+    "git_dirty": true,
+    "library_versions": {
+      "python": "3.11.2",
+      "numpy": "1.26.4",
+      "pandas": "2.3.3",
+      "scikit-learn": "1.6.1",
+      "statsmodels": "0.14.6",
+      "pmdarima": "2.1.1",
+      "xgboost": "3.1.3",
+      "lightgbm": "4.6.0",
+      "optuna": "4.7.0",
+      "prophet": "1.3.0",
+      "neuralprophet": "0.9.0",
+      "torch": "2.9.1",
+      "tabpfn": "6.4.1",
+      "tabpfn-time-series": "1.0.9",
+      "timesfm (.timesfm_venv)": "3.0.2",
+      "structured-data-models (.kumo_venv)": "0.2.0rc2.dev4+g70fe7e672",
+      "torch (.kumo_venv)": "2.9.1+cu128",
+      "tabpfn-time-series (.tabpfn3_venv)": "1.1.0",
+      "tabpfn (.tabpfn3_venv)": "10.0.0"
+    }
+  }
+}

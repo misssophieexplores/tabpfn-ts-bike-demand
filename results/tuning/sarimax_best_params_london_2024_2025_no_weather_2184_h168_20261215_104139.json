@@ -1,0 +1,282 @@
+{
+  "city": "london_2024_2025",
+  "scenario": "no_weather",
+  "n_train_samples": 720,
+  "history_hours": 2184,
+  "tune_horizon": 168,
+  "tuning_period": {
+    "first_timestamp": "2024-01-01T00:00:00",
+    "last_timestamp": "2025-01-01T23:00:00"
+  },
+  "order": [
+    1,
+    0,
+    1
+  ],
+  "seasonal_order": [
+    1,
+    0,
+    1,
+    24
+  ],
+  "with_intercept": true,
+  "trend": "c",
+  "covariates_used": [],
+  "m": 24,
+  "tuning": {
+    "search_type": "auto_arima candidates (stepwise AIC per candidate fold), selected by mean MAE of the experiment model on all tune folds",
+    "tune_folds": 13,
+    "scoring_folds": 13,
+    "candidate_folds": 6,
+    "candidate_fold_indices": [
+      26,
+      28,
+      31,
+      33,
+      36,
+      38
+    ],
+    "metric_optimized": "MAE",
+    "selection_rule": "lowest mean MAE among the candidates whose optimizer converged on every tune fold",
+    "best_tune_mae_mean": 484.65920499416103,
+    "best_tune_rmse_mean": 626.4249022261221,
+    "auto_arima_kwargs": {
+      "seasonal": true,
+      "m": 24,
+      "stepwise": true,
+      "suppress_warnings": true,
+      "error_action": "ignore",
+      "max_p": 5,
+      "max_q": 3,
+      "max_P": 2,
+      "max_Q": 2,
+      "max_order": 8,
+      "information_criterion": "aic"
+    },
+    "candidates": [
+      {
+        "order": [
+          1,
+          0,
+          2
+        ],
+        "seasonal_order": [
+          2,
+          0,
+          0,
+          24
+        ],
+        "with_intercept": true,
+        "found_on_folds": [
+          26
+        ],
+        "aic_on_found_folds": [
+          31013.832251384236
+        ],
+        "trend": "c",
+        "status": "ok",
+        "fold_mae": [
+          512.8704482148416,
+          506.5512940388965,
+          502.02830628767697,
+          523.1950070112256,
+          481.08212343978033,
+          482.6733037977227,
+          472.19918721431713,
+          468.71112821864403,
+          471.8997270409554,
+          675.0350310620577,
+          412.6061669399995,
+          448.49382452410975,
+          602.1734721877734
+        ],
+        "mae_mean": 504.578386152154,
+        "rmse_mean": 647.1554235019089,
+        "non_converged_folds": 0
+      },
+      {
+        "order": [
+          1,
+          0,
+          2
+        ],
+        "seasonal_order": [
+          1,
+          0,
+          1,
+          24
+        ],
+        "with_intercept": true,
+        "found_on_folds": [
+          28
+        ],
+        "aic_on_found_folds": [
+          30830.134761424553
+        ],
+        "trend": "c",
+        "status": "ok",
+        "fold_mae": [
+          610.0381481498928,
+          616.3413887830925,
+          496.39587294901037,
+          513.1014669820104,
+          475.10508287793226,
+          472.22066620960885,
+          465.0888768722131,
+          461.01459751394987,
+          578.3203600619272,
+          636.1401685909877,
+          549.1408299205649,
+          446.4028760722128,
+          591.8607186463853
+        ],
+        "mae_mean": 531.6285425869067,
+        "rmse_mean": 669.8635043905662,
+        "non_converged_folds": 0
+      },
+      {
+        "order": [
+          1,
+          0,
+          1
+        ],
+        "seasonal_order": [
+          2,
+          0,
+          2,
+          24
+        ],
+        "with_intercept": true,
+        "found_on_folds": [
+          31
+        ],
+        "aic_on_found_folds": [
+          30918.203397070352
+        ],
+        "trend": "c",
+        "status": "ok",
+        "fold_mae": [
+          552.3093722770268,
+          532.7366751597685,
+          552.8927175574034,
+          569.0451844732419,
+          540.3692097895434,
+          535.5844023483197,
+          553.4502999293611,
+          534.4317180684811,
+          536.0363788120491,
+          571.0707946268135,
+          489.3771155893555,
+          542.4829388139866,
+          728.5091617466254
+        ],
+        "mae_mean": 556.7919976301521,
+        "rmse_mean": 695.8565113741136,
+        "non_converged_folds": 0
+      },
+      {
+        "order": [
+          1,
+          0,
+          1
+        ],
+        "seasonal_order": [
+          1,
+          0,
+          1,
+          24
+        ],
+        "with_intercept": true,
+        "found_on_folds": [
+          33
+        ],
+        "aic_on_found_folds": [
+          31027.294562069314
+        ],
+        "trend": "c",
+        "status": "ok",
+        "fold_mae": [
+          515.5472576178561,
+          501.48755830602863,
+          498.79659052835785,
+          514.0961079034963,
+          475.2190068295865,
+          472.1603138451324,
+          465.43050317287515,
+          461.08638719192624,
+          466.858900924133,
+          481.4814945611929,
+          409.2296236229099,
+          446.0596682186987,
+          593.1162522018991
+        ],
+        "mae_mean": 484.65920499416103,
+        "rmse_mean": 626.4249022261221,
+        "non_converged_folds": 0
+      },
+      {
+        "order": [
+          0,
+          1,
+          2
+        ],
+        "seasonal_order": [
+          1,
+          0,
+          1,
+          24
+        ],
+        "with_intercept": false,
+        "found_on_folds": [
+          36,
+          38
+        ],
+        "aic_on_found_folds": [
+          31371.211311736537,
+          31140.4062747866
+        ],
+        "trend": "n",
+        "status": "ok",
+        "fold_mae": [
+          513.8593114307271,
+          471.3402535508678,
+          465.3373358231438,
+          504.7467159013764,
+          445.4516239713911,
+          445.8232909480397,
+          416.77667250924594,
+          434.8141071753859,
+          468.5673779918093,
+          416.0266125761526,
+          273.1392672292929,
+          422.06949210938814,
+          535.8830372892082
+        ],
+        "mae_mean": 447.2180845004638,
+        "rmse_mean": 606.7920660182918,
+        "non_converged_folds": 1
+      }
+    ]
+  },
+  "provenance": {
+    "git_commit": "e9ad877e5aeaad313e8cc01ea6804e15cc92f253",
+    "git_dirty": true,
+    "library_versions": {
+      "python": "3.11.18",
+      "numpy": "1.26.4",
+      "pandas": "2.3.3",
+      "scikit-learn": "1.6.1",
+      "statsmodels": "0.14.6",
+      "pmdarima": "2.1.1",
+      "xgboost": "3.1.3",
+      "lightgbm": "4.6.0",
+      "optuna": "4.7.0",
+      "prophet": "1.3.0",
+      "neuralprophet": "0.9.0",
+      "torch": "2.9.1",
+      "tabpfn": "8.0.8",
+      "tabpfn-time-series": "1.1.0",
+      "timesfm (.timesfm_venv)": "2.0.0"
+    }
+  }
+}

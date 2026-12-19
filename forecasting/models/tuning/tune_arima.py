@@ -29,6 +29,7 @@ from datetime import datetime
 
 import pandas as pd
 
+from cities import ALL_CITY_NAMES, CITY_NAMES
 from config import ForecastConfig
 from run_experiments import load_and_prepare_data
 from provenance import check_output_dir, save_params_json
@@ -71,7 +72,8 @@ def tune_arima(
 
     return {
         'city': city,
-        'n_train_samples': config.n_train_samples,
+        'n_train_samples': config.n_train_samples, 'history_hours': config.history_hours,
+        'tune_horizon': int(config.tune_horizon),
         'tuning_period': result['tuning_period'],
         'order': result['order'],
         'with_intercept': result['with_intercept'],
@@ -80,24 +82,25 @@ def tune_arima(
     }
 
 
+def _htag(params: dict) -> str:
+    """'' for the 24-h tuning, '_h<H>' for another tuning horizon"""
+    h = int(params.get("tune_horizon", 24))
+    return "" if h == 24 else f"_h{h}"
+
+
 def save_results(params: dict, output_dir: str = '.') -> Path:
     output_dir = Path(output_dir)
     output_dir.mkdir(parents=True, exist_ok=True)
     timestamp = datetime.now().strftime('%Y%m%d_%H%M%S')
-    city, n_train = params['city'], params['n_train_samples']
-    output_file = output_dir / f'arima_best_params_{city}_{n_train}_{timestamp}.json'
+    city, n_train = params['city'], params.get('history_hours', params['n_train_samples'])
+    output_file = output_dir / f'arima_best_params_{city}_{n_train}{_htag(params)}_{timestamp}.json'
     # complete JSON printed to the log first (restorable if the write fails)
     return save_params_json(params, output_file)
 
 
 def run_city(city: str, args) -> None:
-    if city == 'seoul':
-        from config_seoul import get_config
-    elif city == 'london':
-        from config_london import get_config
-    elif city == 'washington':
-        from config_washington import get_config
-    config = get_config()
+    from cities import get_config
+    config = get_config(city)
 
     df, _ = load_and_prepare_data(config)
     print(f"Loaded {len(df)} observations for {city}")
@@ -109,7 +112,7 @@ def run_city(city: str, args) -> None:
 
 def main():
     parser = argparse.ArgumentParser(description='Tune ARIMA order (auto_arima candidates, MAE selection)')
-    parser.add_argument('--city', type=str, choices=['seoul', 'london', 'washington'],
+    parser.add_argument('--city', type=str, choices=ALL_CITY_NAMES,
                         default=None, help='City to tune (default: all cities)')
     parser.add_argument('--search-folds', type=int, default=6,
                         help='Folds for auto_arima candidate orders, spread evenly over the tune '
@@ -119,7 +122,7 @@ def main():
     # A read-only output folder must stop the job now, not after hours of tuning
     check_output_dir(args.output_dir)
 
-    cities = [args.city] if args.city else ['seoul', 'london', 'washington']
+    cities = [args.city] if args.city else CITY_NAMES
 
     for city in cities:
         print("\n" + "="*70)

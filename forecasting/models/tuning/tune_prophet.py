@@ -36,8 +36,9 @@ from typing import Dict, List, Optional, Tuple
 import numpy as np
 import pandas as pd
 
+from cities import ALL_CITY_NAMES, CITY_NAMES
 from config import ForecastConfig
-from evaluation.cv import TimeSeriesCV
+from evaluation.cv import TimeSeriesCV, stat_horizon_tag, stat_tuning_folds
 from evaluation.metrics import MetricsCalculator
 from run_experiments import load_and_prepare_data
 from provenance import check_output_dir, save_params_json
@@ -78,8 +79,25 @@ def evaluate_params_on_fold(
     test_df: pd.DataFrame,
     config: ForecastConfig,
     params: Dict,
+    scenario: Optional[str] = None,
+    fold_idx: int = 0,
+    weather_proc=None,
 ) -> Tuple[float, float]:
     from prophet import Prophet
+    if scenario:
+        # Prophet with covariates (clean_only: all; weather_only: weather without holiday and season),
+        # with the fold inputs of the experiments (observed weather)
+        from fold_runner import prepare_fold_inputs
+        from models.prophet_models import ProphetForecaster_Covariates, ProphetForecaster_WeatherOnly
+        cls = ProphetForecaster_WeatherOnly if scenario == "weather_only" else ProphetForecaster_Covariates
+        model = cls(yearly_seasonality=False, weekly_seasonality=True, daily_seasonality=True, **params)
+        y_tr, X_tr, _, X_te = prepare_fold_inputs(config, model, weather_proc, train_df, test_df, "clean_only",
+                                                  config.tune_horizon, fold_idx)
+        with warnings.catch_warnings(), _suppress_stdout():
+            warnings.filterwarnings("ignore")
+            model.fit(y_tr, X_tr)
+            y_pred = model.predict(config.tune_horizon, X_te)
+        return _score(train_df, test_df, config, y_pred)
 
     prophet_train = pd.DataFrame({
         "ds": train_df[config.date_col].values,
@@ -105,7 +123,10 @@ def evaluate_params_on_fold(
     )
     forecast = model.predict(pd.DataFrame({"ds": future_dates}))
     y_pred = forecast["yhat"].values
+    return _score(train_df, test_df, config, y_pred)
 
+
+def _score(train_df, test_df, config, y_pred) -> Tuple[float, float]:
     y_test = test_df[config.target_col].values[: config.tune_horizon]
     # Imputed hours (Functioning Day == 'No') are excluded from scoring
     calc = MetricsCalculator()
@@ -124,19 +145,20 @@ def tune_prophet(
     trials: int = 50,
     seed: int = 42,
     verbose: bool = True,
+    scenario: Optional[str] = None,
 ) -> Dict:
+    from weather.weather_processor import WeatherProcessor
+    weather_proc = WeatherProcessor(config) if scenario else None
     cv = TimeSeriesCV(config)
 
     # Only tune on pre-cutoff data — never touch the held-out test period
     cutoff_date = cv.get_cutoff_date(df)
     tune_df = df[df[config.date_col] <= cutoff_date].copy()
-    splits = cv.split(tune_df, config.tune_horizon)
+    # 24 h: the main tuning; another TUNE_HORIZON: the windows of the XGBoost tuning at that horizon
+    splits, fold_range = stat_tuning_folds(cv, tune_df, config, cutoff_date)
 
     if len(splits) == 0:
         raise RuntimeError("No CV splits available for the given horizon/config.")
-
-    # Last config.tune_folds folds, without fully imputed test windows
-    fold_range = cv.tune_fold_indices(splits)
 
     if len(fold_range) == 0:
         raise RuntimeError(
@@ -178,7 +200,7 @@ def tune_prophet(
             train_df, test_df = splits[fold_idx]
             try:
                 mae, rmse = evaluate_params_on_fold(
-                    train_df, test_df, config, params
+                    train_df, test_df, config, params, scenario, fold_idx, weather_proc
                 )
                 maes.append(mae)
                 rmses.append(rmse)
@@ -234,7 +256,7 @@ def tune_prophet(
         train_df, test_df = splits[fold_idx]
         try:
             mae, rmse = evaluate_params_on_fold(
-                train_df, test_df, config, best_params
+                train_df, test_df, config, best_params, scenario, fold_idx, weather_proc
             )
             mae_values.append(mae)
             rmse_values.append(rmse)
@@ -254,9 +276,15 @@ def tune_prophet(
         print(f"  MAE:  {mae_mean:.2f} ± {mae_std:.2f}")
         print(f"  RMSE: {rmse_mean:.2f} ± {rmse_std:.2f}")
 
+    covariates_used = []
+    if scenario:
+        covariates_used = [c for c in weather_proc.get_weather_columns("clean_only")
+                           if scenario != "weather_only" or c not in weather_proc.get_holiday_season_columns()]
     return {
         "city": city,
-        "n_train_samples": config.n_train_samples,
+        **({"scenario": scenario, "covariates_used": covariates_used} if scenario else {}),
+        "n_train_samples": config.n_train_samples, "history_hours": config.history_hours,
+        "tune_horizon": int(config.tune_horizon),
         "tuning_period": cv.get_tuning_period(tune_df),
         "prophet_params": best_params,
         "tuning": {
@@ -276,24 +304,26 @@ def tune_prophet(
     }
 
 
+def _htag(params: dict) -> str:
+    """'' for the 24-h tuning, '_h<H>' for another tuning horizon"""
+    h = int(params.get("tune_horizon", 24))
+    return "" if h == 24 else f"_h{h}"
+
+
 def save_results(params: dict, output_dir: str) -> Path:
     out_dir = Path(output_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
     timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-    city, n_train = params["city"], params["n_train_samples"]
-    output_file = out_dir / f"prophet_best_params_{city}_{n_train}_{timestamp}.json"
+    city, n_train = params["city"], params.get("history_hours", params["n_train_samples"])
+    scen = f"_{params['scenario']}" if params.get("scenario") else ""
+    output_file = out_dir / f"prophet_best_params_{city}{scen}_{n_train}{_htag(params)}_{timestamp}.json"
     # complete JSON printed to the log first (restorable if the write fails)
     return save_params_json(params, output_file)
 
 
 def run_city(city: str, args) -> None:
-    if city == "seoul":
-        from config_seoul import get_config
-    elif city == "london":
-        from config_london import get_config
-    elif city == "washington":
-        from config_washington import get_config
-    config = get_config()
+    from cities import get_config
+    config = get_config(city)
 
     print(f"\nLoading data for {city}...")
     df, _ = load_and_prepare_data(config)
@@ -306,6 +336,7 @@ def run_city(city: str, args) -> None:
         trials=args.trials,
         seed=args.seed,
         verbose=True,
+        scenario=args.scenario,
     )
     output_file = save_results(params, args.output_dir)
     print(f"  --> config.prophet_params_file = '{output_file}'")
@@ -316,7 +347,7 @@ def main() -> None:
     parser.add_argument(
         "--city",
         type=str,
-        choices=["seoul", "london", "washington"],
+        choices=ALL_CITY_NAMES,
         default=None,
         help="City to tune (default: all cities)",
     )
@@ -327,6 +358,8 @@ def main() -> None:
         help="Random search trials (default: 50)",
     )
     parser.add_argument("--seed", type=int, default=42, help="Random seed")
+    parser.add_argument("--scenario", type=str, default=None, choices=["clean_only", "weather_only"],
+                        help="Prophet with covariates (default: none, univariate Prophet)")
     parser.add_argument(
         "--output-dir", type=str, default="results/tuning", help="Directory to save results"
     )
@@ -334,7 +367,7 @@ def main() -> None:
     # A read-only output folder must stop the job now, not after hours of tuning
     check_output_dir(args.output_dir)
 
-    cities = [args.city] if args.city else ["seoul", "london", "washington"]
+    cities = [args.city] if args.city else CITY_NAMES
 
     for city in cities:
         print("\n" + "=" * 70)
