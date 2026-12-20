@@ -1,5 +1,5 @@
 #!/bin/bash
-# Every number, table and figure of the paper, in one run (30-60 min, mostly bootstrap).
+# Every number, table and figure of the paper, in one run (a few minutes).
 #   bash analysis/run_all.sh <results folder> <output folder>
 #   e.g. bash analysis/run_all.sh results paper_check
 # Output folder:

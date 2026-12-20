@@ -380,8 +380,8 @@ def _stat_per_horizon_model(config: ForecastConfig, key: str) -> BaseForecaster:
     as horizon_factory like the XGBoost versions. All files are checked here, before any run starts."""
     horizons = [h for h in config.horizons if not config.only_horizons or h in config.only_horizons]
     factory, same = {}, {}
-    # the covariate variants have no 24-h-tuned results to fall back on (PERH_FALLBACK_VERSIONS): their 24-h
-    # tuning is not needed to run another horizon
+    # same_as_24h: the settings tuned at that horizon equal those tuned at 24 h (information only); the covariate
+    # variants are tuned at every horizon on their own, their 24-h tuning is not needed to run another horizon
     cfg24 = None if key in COV_STAT_KEYS else stat_horizon_params(config, key, 24)[0]
     for h in horizons:
         cfg, path = stat_horizon_params(config, key, h)
@@ -406,31 +406,6 @@ def _stat_settings(key: str, cfg: dict) -> tuple:
     if key.startswith("prophet"):
         return tuple(sorted(cfg["prophet_params"].items()))
     return cfg["n_lags"], tuple(sorted(cfg["neuralprophet_params"].items()))
-
-
-# STAT_PER_HORIZON runs (results version r1y25perh): where the settings tuned at a horizon are those tuned at
-# 24 h, the run is skipped if the 24-h-tuned results of that horizon are complete in these versions (same
-# repetition); the analysis then uses those (load_results.load).
-PERH_FALLBACK_VERSIONS = ("r1y25mae", "r1y25base")
-
-
-def _complete_24h_results(config: ForecastConfig, model_name: str, horizon: int, scenario: str, n_folds: int,
-                          cache: dict) -> bool:
-    rep = config.results_version.rsplit("_rep", 1)[-1]
-    tail = config.results_version.split("_", 1)[1].rsplit("_rep", 1)[0]          # "2184h"
-    for v in PERH_FALLBACK_VERSIONS:
-        f = Path(config.output_dir) / f"detailed_results_master_{v}_{tail}_rep{rep}.csv"
-        if f not in cache:
-            cache[f] = (pd.read_csv(f, usecols=["dataset", "model", "horizon", "weather_scenario", "fold"])
-                        if f.exists() else None)
-        d = cache[f]
-        if d is None:
-            continue
-        g = d[(d.dataset == config.dataset_name) & (d.model == model_name) & (d.horizon == horizon)
-              & (d.weather_scenario == scenario)]
-        if g.fold.nunique() >= n_folds:
-            return True
-    return False
 
 
 def _configure_for_window(config: ForecastConfig, key: str, m: BaseForecaster) -> BaseForecaster:
@@ -904,15 +879,6 @@ class ForecastingExperiment:
                 print(f"[SKIP] {model.name} | h={horizon} | {weather_scenario} "
                     f"(model doesn't use weather covariates, equivalent to clean_only)")
             return None
-
-        # STAT_PER_HORIZON: same settings as tuned at 24 h and complete 24-h-tuned results -> not run again
-        if getattr(model, "same_as_24h", {}).get(horizon):
-            n = len(self.cv.split(df, horizon, partial_last_fold=True))
-            if _complete_24h_results(self.config, model.name, horizon, weather_scenario, n,
-                                     self.__dict__.setdefault("_perh_cache", {})):
-                print(f"[SKIP] {model.name} | h={horizon} | {weather_scenario} (settings tuned at {horizon} h = "
-                      f"those tuned at 24 h; the complete 24-h-tuned results are used)")
-                return None
 
         # Skip if already completed
         if (self.config.dataset_name, model.name, horizon, weather_scenario) in self.completed_experiments:

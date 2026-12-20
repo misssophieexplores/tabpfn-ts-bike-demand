@@ -51,7 +51,8 @@ def trend_from_intercept(
 # Failed fits of the state-space models (ARIMA, SARIMAX): one fixed rule, applied to every window.
 # A window's fit has failed if fitting raises a numerical error (np.linalg.LinAlgError) or if its
 # forecast is not finite or exceeds FAILED_FIT_FACTOR times the largest absolute demand of the lookback
-# window (a diverged optimisation; seen in 5 of 1,456 ARIMA windows of Washington 2024-2025, h = 6).
+# window (a diverged optimisation; seen in 5 of 1,456 ARIMA windows of Washington 2024-2025 at h = 6 and in 1 of
+# 52 windows at h = 168; results/paper/failed_fits.txt).
 # A failed window gets the weekly Seasonal Naive forecast (lag 168), the benchmark of the MASE, as the
 # fallback model of benchmark libraries do (e.g. StatsForecast's fallback_model). Each fallback is printed
 # with the tag [FAILED FIT -> SEASONAL NAIVE]; count them in the log, or in the forecasts files

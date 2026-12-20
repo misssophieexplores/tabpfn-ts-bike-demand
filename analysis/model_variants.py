@@ -6,8 +6,8 @@ Works with partial results: every panel uses what is there and states how many o
 Scenarios: S1 no covariates; S2 weather only (observed); S3 weather + holiday/season (observed);
 S4 S3 with simulated weather-forecast errors x1; S5 x1.5; S6 x2.
 
-Reads results/detailed_results_master_{r1y25mae,r1y25base,r1y25}_2184h_rep<r>.csv (as load_results.py:
-same versions, same outage rule, same bootstrap) and writes to results/paper_figures/ (PDF and PNG):
+Reads results/detailed_results_master_<group>_2184h_rep<r>.csv (as load_results.py:
+same files, same outage rule, same bootstrap) and writes to results/paper_figures/ (PDF and PNG):
   fig_mase_by_horizon    MASE (mean over seeds) per city and horizon, S1 / S3 / S4, all models present
   fig_vs_xgboost         TabPFN-TS against direct XGBoost and XGBoost-TS: % change of MASE, 95 % CI, S1-S6
   fig_weather_errors     MASE change against S1 (no covariates) per model, S2-S6: how much of the gain from

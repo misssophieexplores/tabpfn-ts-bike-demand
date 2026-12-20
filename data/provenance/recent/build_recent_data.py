@@ -242,7 +242,8 @@ def counts_philadelphia() -> pd.Series:
 def fill_missing(counts: pd.Series, tz: str):
     """(cnt, observed) on the hourly local-clock grid of the period. Not observed: runs of MISSING_RUN_H or
     more hours without a trip, and the hour that does not exist when daylight saving starts. Filled in from
-    24 h earlier, else 7 days earlier (repeated until an observed value is found)."""
+    24 h earlier, else 7 days earlier; if neither is observed, 48 h, then 14 days earlier (in the 2024-2025
+    data every filled-in hour comes from 24 h earlier)."""
     grid = pd.date_range(START, END, freq="h")
     cnt = counts.reindex(grid, fill_value=0).astype(float)
     zero = cnt.eq(0)

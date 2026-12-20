@@ -1289,3 +1289,24 @@ class TestMeasuredNWPModel:
 if __name__ == "__main__":
     # Run tests
     pytest.main([__file__, "-v"])
+
+
+@pytest.mark.parametrize("city", ["seoul_2024_2025", "london_2024_2025", "washington_2024_2025"])
+def test_paper_calibrations_degrade_2025(city):
+    """The calibrations of the paper (2024-2025 cities) load and degrade a 2025 week: errors are added,
+    humidity stays in 0..100, wind >= 0, no missing values."""
+    import cities
+    config = cities.get_config(city)
+    config.weather_covariates = list(config.weather_degradation_mapping) + [
+        c for c in [config.holiday_col, config.season_col] if c]
+    proc = WeatherProcessor(config)
+    col = {t: c for c, t in config.weather_degradation_mapping.items() if t != "precipitation"}
+    df = _synthetic_city_data(config, "2025-05-01", 720 + 168)
+    train, test = df.iloc[:720], df.iloc[720:].reset_index(drop=True)
+    proc.prepare_weather_data(train, "degraded", horizon=168, fold_idx=0, split="train")
+    X = proc.prepare_weather_data(test, "degraded", horizon=168, fold_idx=0, split="test")
+    degraded = list(config.weather_degradation_mapping)
+    assert not X[degraded].isna().any().any()
+    assert (X[col["temperature"]] != test[col["temperature"]]).mean() > 0.9
+    assert X[col["humidity"]].between(0, 100).all()
+    assert (X[col["wind_speed"]] >= 0).all()

@@ -29,7 +29,7 @@ from pathlib import Path
 
 # this study (before config is imported: some fields are read at import)
 os.environ.update(TRAIN_HOURS="2184", N_FOLDS="52", TUNE_FOLDS="91", SCALE_ON_HISTORY="1",
-                  RESULTS_VERSION="r1y25_2184h_validation")
+                  RESULTS_VERSION="paper_2184h_validation")
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
 import numpy as np            # noqa: E402

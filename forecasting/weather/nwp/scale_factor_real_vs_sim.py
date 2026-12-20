@@ -1,6 +1,6 @@
 """Real vs simulated error size : factor = MAE of the real ECMWF errors of 2025 / MAE of the simulated errors, temperature, humidity and wind, per city and lead-time range. The real errors get the same bias removal as the simulation (mean of the candidate runs: same start hour, +/-30 days, only runs known before). Run from the repository root; writes results/weather_validation/scale_factor_tqw.csv."""
 import os, sys
-os.environ.update(TRAIN_HOURS="2184", N_FOLDS="52", TUNE_FOLDS="91", SCALE_ON_HISTORY="1", RESULTS_VERSION="r1y25_2184h_validation")
+os.environ.update(TRAIN_HOURS="2184", N_FOLDS="52", TUNE_FOLDS="91", SCALE_ON_HISTORY="1", RESULTS_VERSION="paper_2184h_validation")
 sys.path.insert(0, "forecasting"); sys.path.insert(0, "forecasting/weather/nwp")
 import numpy as np, pandas as pd
 import compare_sim_vs_real as C

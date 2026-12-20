@@ -5,9 +5,10 @@ whose forecast equals the weekly Seasonal Naive forecast exactly ("fallback used
 Before the rerun with the rule: "would fail" lists the windows the rule changes. After it: "would fail" is 0
 and "fallback used" counts them.
 
-  python analysis/check_failed_fits.py --results results --version r1y25base_2184h_rep0
-  python analysis/check_failed_fits.py --results results --version 'r1y25*'
-  (a pattern checks every matching version; the table then has one block per version)
+  python analysis/check_failed_fits.py --results results --version statistical_2184h_rep0
+  python analysis/check_failed_fits.py --results results --version 'statistical_*'
+  (a pattern checks every matching results file; the table then has one block per file). It needs the full
+  hourly forecasts (not shipped: the shipped forecasts files hold only the folds with hours not scored).
 """
 import argparse
 import os
@@ -31,7 +32,7 @@ MODELS = ["ARIMA", "SARIMAX", "SARIMAX_NoWeather", "SARIMAX_WeatherOnly"]
 def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--results", default="results")
-    ap.add_argument("--version", default="r1y25base_2184h_rep0")
+    ap.add_argument("--version", default="statistical_2184h_rep0")
     ap.add_argument("--lookback", type=int, default=2184)
     a = ap.parse_args()
     rows, hits = [], []

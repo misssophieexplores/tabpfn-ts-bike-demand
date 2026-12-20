@@ -3,9 +3,8 @@ Core comparison of the revision (this study: 2024-2025 data, evaluation year 202
 TabPFN-TS against direct XGBoost and XGBoost-TS, with all covariates and with none, observed weather
 (clean_only) and simulated forecast weather at the measured error size (degraded).
 
-Reads results/detailed_results_master_r1y25mae_2184h_rep<r>.csv and, for TabPFN-TS, r1y25t35_2184h_rep<r>.csv
-(TabPFN-3.5; TABPFN_TS=2.5: r1y25_2184h_rep<r>, TabPFN-2.5)
-(one row per fold; every repetition found; see VERSIONS) and
+Reads results/detailed_results_master_<group>_2184h_rep<r>.csv (one row per fold; every group and repetition
+found; see GROUPS) and
 writes to --out (run_all: <output folder>/core/):
   status.csv          which model / city / horizon / scenario / repetition is there (and how many folds)
   mase_tasks.csv      MASE per task (city x horizon), model, scenario: mean over repetitions, min, max
@@ -44,16 +43,16 @@ from weekly_scale import to_weekly  # noqa: E402
 
 WEEK_H = 168
 N_WEEKS = 52
-# TabPFN-TS of the revision: TabPFN-3.5 ("TabPFN35T_CalFix*", results r1y25t35_2184h_rep<r>, slurm/run_experiments.sh
-# y25_t35). TABPFN_TS=2.5: the same analysis with TabPFN-2.5 ("TabPFN_CalFix*", r1y25_2184h_rep<r>), the
+# TabPFN-TS of the revision: TabPFN-3.5 ("TabPFN35T_CalFix*", results tabpfn_ts_2184h_rep<r>).
+# TABPFN_TS=2.5: the same analysis with TabPFN-2.5 ("TabPFN_CalFix*", results appendix_2184h_rep<r>), the
 # model-version check (write it to its own --out directory).
 TABPFN_TS = os.environ.get("TABPFN_TS", "3.5")
 TABPFN_PREFIX = {"3.5": "TabPFN35T_CalFix", "2.5": "TabPFN_CalFix"}[TABPFN_TS]
 TABPFN = {"all": TABPFN_PREFIX, "none": TABPFN_PREFIX + "_NoWeather"}
 TABPFN_25 = {"all": "TabPFN_CalFix", "none": "TabPFN_CalFix_NoWeather"}
 # calendar encoding as released in tabpfn-time-series 1.0.9 (robustness check of the same model version:
-# TabPFN-3.5 "TabPFN35T*", results r1y25t35, slurm/run_experiments.sh y25_t35 with Y25_PHASE=calenc, seed 42 only;
-# TabPFN-2.5 "TabPFN*", r1y25). Compared on the repetitions the released-encoding runs have.
+# TabPFN-3.5 "TabPFN35T*", seed 42 only; TabPFN-2.5 "TabPFN*"; results appendix_2184h_rep<r>). Compared on
+# the repetitions the released-encoding runs have.
 TABPFN_RELEASED = {"3.5": {"all": "TabPFN35T", "none": "TabPFN35T_NoWeather"},
                    "2.5": {"all": "TabPFN", "none": "TabPFN_NoWeather"}}[TABPFN_TS]
 XGB = {"XGBoost_Direct": {"all": "XGBoost_Direct", "none": "XGBoost_Direct_NoWeather"},
@@ -66,21 +65,14 @@ BLOCK_WEEKS = 4
 SC_LABEL = {"clean_only": "observed weather", "degraded": "forecast weather (errors x1)"}
 
 
-# r1y25mae: XGBoost and NeuralProphet trained with absolute error (TRAIN_LOSS=mae). r1y25: the TabPFN-2.5
-# runs; only its TabPFN (and other non-XGBoost, non-NeuralProphet) rows are used, its XGBoost rows (squared
-# error) are dropped. A model found in both: the r1y25mae rows.
-# r1y25t35: TabPFN-3.5 runs (slurm/run_experiments.sh y25_t35).
-VERSIONS = [("r1y25t35", True), ("r1y25mae", True), ("r1y25base", True), ("r1y25", False), ("r1y25perh", True), ("r1y25perhL", True),
-            ("r1y25covL", True), ("r1y25cov", True)]
-# r1y25cov after r1y25covL: a run that exists on both machines (SARIMAX_NC/_WO at 6 h, London and Washington)
-# is taken from the cluster (the later version wins in load)
-# r1y25cov(L): the covariate variants SARIMAX_NC/_WO, NeuralProphet_WO, Prophet with covariates and _WO,
-# tuned per horizon, all four horizons (cluster: slurm/cov_submit.sh; L: second machine, same settings)
-# r1y25perh: ARIMA, SARIMAX, Prophet and NeuralProphet at 6, 48 and 168 h with the tuning of that horizon
-# (slurm/run_experiments.sh y25_stat_perh); they replace these models' rows at 6, 48 and 168 h of the other versions
-# (tuned at 24 h) wherever they exist (same repetition, city, model, horizon).
-PERH_MODELS = ("ARIMA", "SARIMAX", "Prophet", "NeuralProphet")   # r1y25base: baselines run on a second machine
-SQUARED_LOSS_MODELS = ("XGBoost", "NeuralProphet")
+# Result files: one per model group and repetition (detailed_results_master_<group>_2184h_rep<r>.csv,
+# run_paper_experiments.sh). Each (repetition, city, model, horizon, scenario, fold) is in exactly one file.
+#   tabpfn_ts          TabPFN-TS (TabPFN-3.5, corrected calendar encoding)
+#   gradient_boosting  XGBoost and XGBoost-TS
+#   statistical        seasonal naive, ARIMA, SARIMAX, Prophet
+#   neural             NeuralProphet
+#   appendix           TabPFN-2.5 (Table E.10) and the released calendar encoding (Table E.9)
+GROUPS = ["tabpfn_ts", "gradient_boosting", "statistical", "neural", "appendix"]
 
 
 # Hours not scored in addition to the imputed hours (data outages with a few trips per hour, which the
@@ -146,8 +138,8 @@ def load(results_dir: Path, models=None, scenarios=None, extra=()) -> pd.DataFra
     metric columns to read, e.g. ("RMSE", "sMAPE"), rescored without the outage hours like MAE and MASE)."""
     models, scenarios = models or CORE_MODELS, scenarios or SCENARIOS
     parts = []
-    for version, mae_loss in VERSIONS:
-        for f in sorted(results_dir.glob(f"detailed_results_master_{version}_2184h_rep*.csv*")):
+    for group in GROUPS:
+        for f in sorted(results_dir.glob(f"detailed_results_master_{group}_2184h_rep*.csv*")):
             if f.name.endswith(".lock"):      # lock files of running jobs
                 continue
             rep = int(re.search(r"_rep(\d+)\.csv", f.name).group(1))
@@ -155,25 +147,16 @@ def load(results_dir: Path, models=None, scenarios=None, extra=()) -> pd.DataFra
                                                        "MASE", "MAE", "model_uses_covariates", *extra})
             d["rep"] = rep
             d = to_weekly(d)          # MASE scaled by the weekly seasonal naive (weekly_scale.py)
-            d = exclude_outages(d, results_dir, version)
-            if not mae_loss:
-                d = d[~d.model.str.startswith(SQUARED_LOSS_MODELS)]
-            d["rep"], d["mae_version"], d["version"] = rep, mae_loss, version
+            d = exclude_outages(d, results_dir, group)
             parts.append(d)
     if not parts:
-        raise SystemExit(f"No detailed_results_master_r1y25[mae]_2184h_rep*.csv in {results_dir}")
+        raise SystemExit(f"No detailed_results_master_<group>_2184h_rep*.csv in {results_dir}")
     d = pd.concat(parts, ignore_index=True)
-    perh = d.version.str.startswith("r1y25perh")   # r1y25perhL: the same runs on a second machine
-    if perh.any():
-        k = ["rep", "dataset", "model", "horizon"]
-        have = set(map(tuple, d.loc[perh, k].drop_duplicates().values))
-        stat = d.model.str.startswith(PERH_MODELS) & (d.horizon.astype(int) != 24) & ~perh
-        d = d[~(stat.to_numpy() & np.array([tuple(x) in have for x in d[k].values]))]
-        d = d[~(d.version.str.startswith("r1y25perh") & (d.horizon.astype(int) == 24))]
-    newer = set(map(tuple, d.loc[d.mae_version, ["rep", "dataset", "model"]].drop_duplicates().values))
-    d = d[d.mae_version.to_numpy() | np.array([tuple(x) not in newer for x in d[["rep", "dataset", "model"]].values])]
     d = d[d.model.isin(models) & d.weather_scenario.isin(scenarios)]
-    d = d.drop_duplicates(["rep", "dataset", "model", "horizon", "weather_scenario", "fold"], keep="last")
+    dup = d.duplicated(["rep", "dataset", "model", "horizon", "weather_scenario", "fold"], keep=False)
+    if dup.any():
+        raise SystemExit(f"{dup.sum()} rows found twice (same repetition, city, model, horizon, scenario, fold):\n"
+                         f"{d[dup].head()}")
     # models without covariates: one result serves both weather scenarios (as in the paper)
     nocov = d[~d.model_uses_covariates.astype(bool) & (d.weather_scenario == "clean_only")]
     extras = []

@@ -17,7 +17,7 @@ from pathlib import Path
 
 # the settings of the y25 runs that determine the folds and the scale window
 for k, v in dict(TRAIN_HOURS="2184", N_FOLDS="52", TUNE_FOLDS="91", SCALE_ON_HISTORY="1",
-                 RESULTS_VERSION="r1y25_2184h_scale").items():
+                 RESULTS_VERSION="paper_2184h_scale").items():
     os.environ.setdefault(k, v)
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "forecasting"))

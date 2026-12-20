@@ -180,7 +180,7 @@ TabPFN35Forecaster_CalFix_NoWeather = _calfix(TabPFN35Forecaster_NoWeather)
 TabPFN35Forecaster_CalFix_HolSeason = _calfix(TabPFN35Forecaster_HolSeason)
 
 
-# ------------------------------------------------- TabPFN-3.5 on the shared feature table (MAIN, not part of this paper)
+# ------------------------------------------------- TabPFN-3.5 on the shared feature table (TabPFN-TS of this paper)
 # "TabPFN35T*": TabPFN-3.5 as a plain tabular regressor on the feature table of models/ts_features.py
 # (tabpfn-time-series 1.0.9 features: running index, calendar, up to 5 detected periods; + covariates),
 # i.e. exactly the table that Kumo-TS and LGBM-TS get, built here with the same function. The model

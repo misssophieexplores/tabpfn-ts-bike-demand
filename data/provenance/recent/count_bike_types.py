@@ -5,7 +5,8 @@ For the paper (limitations): whether the rental counts include e-bike trips.
 Reads the raw trip files that build_recent_data.py downloaded (data/provenance/recent/raw/<city>/; no
 download). Per city, the column with the bike type, if the files have one:
   Washington: rideable_type (Capital Bikeshare monthly trip files)
-  London:     a column whose name contains "bike model" (TfL journey extracts); journeys counted once
+  London:     a column whose name contains "bike model" (TfL journey extracts); journeys counted once,
+              only trips that start in 2024-2025
   Seoul:      a column whose name contains 자전거 (bike) and 구분/종류 (type); otherwise the columns are listed
   Philadelphia: bike_type (Indego quarterly trip files), if the files are there
 Run from the repository root (minutes; reads all trip files):
@@ -20,6 +21,7 @@ import pandas as pd
 
 HERE = Path(__file__).resolve().parent
 RAW = HERE / "raw"
+START, END = pd.Timestamp("2024-01-01"), pd.Timestamp("2026-01-01")   # trips that start in 2024-2025
 
 
 def washington():
@@ -35,20 +37,29 @@ def washington():
 
 
 def london():
-    seen, counts = set(), pd.Series(dtype=float)
+    """Journeys counted once (the extracts overlap), and only those that start in 2024-2025: the extracts
+    at the ends of the period also hold trips of December 2023 and January 2026. Same rules as
+    build_recent_data.counts_london, so the total equals the trips of the data file (17,823,393)."""
+    parts, col_used = [], None
     files = sorted((RAW / "london").glob("*JourneyDataExtract*.csv"))
-    col_used = None
     for path in files:
         d = pd.read_csv(path, dtype=str)
         id_col = next(c for c in d.columns if c.strip().lower() in ("number", "rental id"))
+        start_col = next(c for c in d.columns if c.strip().lower() == "start date")
         col = next((c for c in d.columns if "bike model" in c.strip().lower()), None)
-        if col is None:
-            continue
-        col_used = col
-        d = d[~d[id_col].isin(seen)]
-        seen.update(d[id_col])
-        counts = counts.add(d[col].str.strip().value_counts(), fill_value=0)
-    return counts, f"{col_used!r}, {len(files)} extracts (journeys counted once; extracts without the column skipped)"
+        col_used = col or col_used
+        # newer extracts: 2024-01-01 00:03; older ones: 01/12/2023 00:03 (day first)
+        iso = d[start_col].str.match(r"^\d{4}-").fillna(False)
+        t = pd.Series(pd.NaT, index=d.index)
+        t[iso] = pd.to_datetime(d.loc[iso, start_col], format="mixed", errors="coerce")
+        t[~iso] = pd.to_datetime(d.loc[~iso, start_col], format="mixed", dayfirst=True, errors="coerce")
+        model = d[col].str.strip() if col else pd.Series("no bike-model column", index=d.index)
+        parts.append(pd.DataFrame({"id": d[id_col].str.strip(), "start": t, "model": model}))
+    trips = pd.concat(parts).dropna(subset=["id", "start"]).drop_duplicates("id")
+    trips = trips[(trips.start >= START) & (trips.start < END)]
+    counts = trips.model.fillna("missing").value_counts()
+    return counts, (f"{col_used!r}, {len(files)} extracts (journeys counted once; "
+                    f"trips that start in 2024-2025: {len(trips):,})")
 
 
 def seoul():

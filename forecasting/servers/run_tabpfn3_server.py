@@ -1,8 +1,9 @@
 """
 forecasting/servers/run_tabpfn3_server.py — Persistent TabPFN-3 server.
 
-Run with .tabpfn3_venv/bin/python (tabpfn-time-series 1.1.0, tabpfn >= 8). Never
-call directly — managed by TabPFN3Forecaster in tabpfn3_model.py.
+Never call directly: managed by the forecasters in tabpfn3_model.py. The TabPFN-TS of the paper is the
+variant "table" below (.tabpfn35_venv: tabpfn-time-series 1.4.0, tabpfn 10.0.0). The TabPFN-3 variant
+(not used in the paper) runs with .tabpfn3_venv (tabpfn-time-series 1.1.0, tabpfn >= 8).
 
 It is the TabPFN-TS pipeline of the main environment (TabPFNTSPipeline,
 local mode, point forecast = median, features = running index, calendar,
@@ -13,7 +14,7 @@ Variant TabPFN-3.5 (argument --version 3.5, run with .tabpfn35_venv: tabpfn-time
 the library's own defaults, which pin TabPFN-3.5; --calfix replaces the library's calendar feature
 by the corrected one (models/calendar_fix.FixedCalendarFeature), everything else unchanged.
 
-Variant "table" (--version 3.5 --table, the TabPFN-TS of the paper): TabPFN-3.5 (the checkpoint that
+Variant "table" (--version 3.5 --table, the TabPFN-TS of this paper): TabPFN-3.5 (the checkpoint that
 tabpfn-time-series 1.4.0 pins) as a plain tabular regressor on a feature table that the client has
 already built: the SAME table that Kumo-TS and LGBM-TS get (models/ts_features.featurize). The regressor
 is called as the library's local worker calls it (fit, predict(output_type="main"), median). Input .npz:

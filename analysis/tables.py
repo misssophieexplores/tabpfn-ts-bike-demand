@@ -10,7 +10,7 @@ Writes to results/tables/:
                     percentage points, computed in every resample
   task_metrics.csv  MASE, MAE, RMSE, sMAPE per model family, scenario, city and horizon (run_id = model name in the results; mean over the folds
                     of each seed, then over the seeds)
-  ranking.csv       per scenario (S1, S3, S4): geometric mean of MASE and sMAPE over the 12 tasks and the skill
+  ranking.csv       per scenario (S1, S2, S3, S4): geometric mean of MASE and sMAPE over the 12 tasks and the skill
                     score against SNaive (weekly seasonal naive; % lower MASE), with 95 % CI
   by_horizon.csv    geometric mean of MASE over the three cities per family, scenario and horizon
   by_city.csv       geometric mean over the four horizons of MASE, MAE and RMSE per family, scenario and city
@@ -38,7 +38,7 @@ from model_variants import ALL_SC, CITY, FAM  # noqa: E402
 T, XD, XTS, SN = "TabPFN-TS", "XGBoost (direct)", "XGBoost-TS", "SNaive"
 ERRS = ["S4", "S5", "S6"]
 # model-version check (only with TABPFN_TS=3.5): TabPFN-TS (TabPFN-3.5) against the same pipeline with
-# TabPFN-2.5 (results r1y25_2184h_rep<r>); not part of the tables of FAM (ranking, task metrics)
+# TabPFN-2.5 (results appendix_2184h_rep<r>); not part of the tables of FAM (ranking, task metrics)
 V25 = "TabPFN-2.5"
 VERSION_FAM = {V25: {s: ("TabPFN_CalFix" + m[0][len(FAM[T]["S3"][0]):], m[1]) for s, m in FAM[T].items()}} \
     if TABPFN_TS == "3.5" else {}
@@ -64,6 +64,10 @@ def comparisons():
             b = (fam, s) if s in FAM[fam] else (fam, "S1") if fam == SN else None
             if b:
                 C.append(("RQ2", f"TabPFN-TS vs {fam}, {s}", (T, s), b))
+    # holiday and season on top of the weather (observed weather): all covariates against weather only
+    for fam in (T, XD, XTS, "NeuralProphet", "SARIMAX", "Prophet"):
+        if "S2" in FAM[fam] and "S3" in FAM[fam]:
+            C.append(("RQ2", f"{fam}, S3 vs S2 (holiday and season)", (fam, "S3"), (fam, "S2")))
     for s in ERRS:
         for fam in (T, XD, XTS, "SARIMAX", "NeuralProphet", "Prophet"):
             if s in FAM[fam]:
@@ -183,7 +187,7 @@ def main():
     comp.to_csv(out / "comparisons.csv", index=False)
 
     rk = []
-    for s in ("S1", "S3", "S4"):
+    for s in ("S1", "S2", "S3", "S4"):
         for fam, sc in FAM.items():
             key = s if s in sc else None
             if key is None:

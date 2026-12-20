@@ -16,3 +16,6 @@ lightning_logs/
 logs/
 checkpoint_*
 .DS_Store
+
+# output of analysis/run_all.sh (README)
+paper_check/

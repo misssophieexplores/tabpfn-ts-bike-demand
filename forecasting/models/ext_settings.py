@@ -18,7 +18,7 @@ The existing TabPFN (v2.5) and TimesFM (2.5) variants are not touched.
 # explicitly here so that the model cannot change with the installed version.
 TABPFN3_CKPT = "tabpfn-v3-regressor-v3_20260506_timeseries.ckpt"
 TABPFN3_TPTS_VERSION = "1.1.0"            # exact version of .tabpfn3_venv (slurm/setup_tabpfn3_env.sh)
-TABPFN3_MAX_CONTEXT = 32768               # pipeline default of 1.1.0 (never reached: context = 720 h)
+TABPFN3_MAX_CONTEXT = 32768               # pipeline default of 1.1.0 (never reached: the context is 2,184 h)
 TABPFN3_CACHE_DIR = ".tabpfn3_cache"      # optional local copy of the checkpoint (repo root)
 
 # ---------------------------------------------------------------- TabPFN-3.5

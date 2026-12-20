@@ -13,7 +13,7 @@ forecasts (about 2 GB) and the run logs are not included.
 | `core/`, `ci_checks/` | repetition spread, lag-1 check, calendar encoding; CI block lengths and Bonferroni | `analysis/load_results.py`, `ci_checks.py` |
 | `tables/` | comparisons with CIs, ranking, MASE by horizon and city, tex tables | `analysis/tables.py`, `tables_tex.py` |
 | `figure_numbers.csv` | the numbers drawn in the figures | `analysis/figures.py` |
-| `failed_fits.txt` | windows where ARIMA or SARIMAX failed and the fallback was used | `analysis/check_failed_fits.py --version 'r1y25*'` |
+| `failed_fits.txt` | windows where ARIMA or SARIMAX failed and the fallback was used | `analysis/check_failed_fits.py --version 'statistical_*'` |
 
 Reproduce the effort and hyperparameter tables from this folder alone:
 

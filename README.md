@@ -119,6 +119,15 @@ Unit tests (main environment):
 .venv/bin/python -m pytest forecasting/testing
 ```
 
+About 30 tests are skipped: they need files of the first submission (2011-2018 data and its Seoul
+calibration) or code of models that are not part of this paper.
+
+The tuning and result files were made in the development repository, whose commits are not public. Their
+provenance names those commits and records `git_dirty: true`, so every run prints a warning that a tuning
+file was "tuned with uncommitted code changes"; this is expected. The ARIMA, SARIMAX and Prophet runs of the
+second machine used the same versions of numpy, statsmodels, pmdarima and prophet;
+only packages these models do not use (tabpfn, tabpfn-time-series) differed.
+
 TabPFN-TS runs the TabPFN-3.5 regressor in a second environment (`.tabpfn35_venv`, versions of `requirements-tabpfn35.txt`),
 because it needs other versions of numpy and torch; the experiment runner starts it as a separate process
 (`forecasting/servers/run_tabpfn3_server.py`). On a machine with an NVIDIA GPU (the paper used an H100,
@@ -171,28 +180,30 @@ slightly from the files used in the paper.
 
 ## Runs
 
-Every result file is named `detailed_results_master_<version>_2184h_rep<r>.csv(.gz)`. The versions:
+Every result file is named `detailed_results_master_<group>_2184h_rep<r>.csv(.gz)`: one file per model
+group and repetition. The groups:
 
-| Version | What |
+| Group | What |
 |---|---|
-| `r1y25t35` | TabPFN-TS (all covariate sets, all scenarios, 3 repetitions; GPU); TabPFN-3.5 with the released calendar encoding (`TabPFN35T`, `TabPFN35T_NoWeather`, repetition 0; Table E.9) |
-| `r1y25mae` | XGBoost and XGBoost-TS (tuned per horizon), NeuralProphet and NeuralProphet_NC (3 repetitions), SARIMAX with errors x1, x1.5 and x2 in repetitions 1-2 and errors x2 in repetition 0; TabPFN-2.5 (`TabPFN_CalFix*`) in repetitions 1-2 |
-| `r1y25base` | ARIMA, Prophet, SARIMAX (repetition 0) and the seasonal naive forecasts, tuned at 24 h |
-| `r1y25` | TabPFN-2.5 (`TabPFN_CalFix*`), repetition 0 (Table E.10); its other rows are not used. Files rep1/rep2: superseded by `r1y25mae` (same models), kept for completeness |
-| `r1y25perh`, `r1y25perhL` | ARIMA, SARIMAX, Prophet, NeuralProphet at 6, 48 and 168 h with the settings tuned at that horizon |
-| `r1y25cov`, `r1y25covL` | SARIMAX_NC, SARIMAX_WO, NeuralProphet_WO, Prophet with all covariates and Prophet_WO, tuned per horizon |
+| `tabpfn_ts` | TabPFN-TS (TabPFN-3.5, corrected calendar encoding): all covariate sets, all scenarios, 3 repetitions |
+| `gradient_boosting` | XGBoost and XGBoost-TS: all covariate sets, all scenarios, 3 repetitions |
+| `statistical` | SNaive (daily and weekly), ARIMA, SARIMAX, Prophet with their covariate sets; repetition 0, and SARIMAX and Prophet with all covariates also in repetitions 1-2 with simulated forecast errors |
+| `neural` | NeuralProphet with its covariate sets, 3 repetitions |
+| `appendix` | TabPFN-2.5 (`TabPFN_CalFix*`, Table E.10; `TabPFN`, `TabPFN_NoWeather` with the released calendar encoding) and TabPFN-3.5 with the released calendar encoding (`TabPFN35T`, `TabPFN35T_NoWeather`, repetition 0; Table E.9) |
 
-The paper's runs were split between a SLURM cluster (`slurm/run_experiments.sh`, `slurm/cov_submit.sh`)
-and a second machine; versions ending in `L` ran on the second machine, with the same settings. Where a run
-exists in both, the analysis takes the cluster run (`analysis/load_results.py`, `VERSIONS`).
+Each model, city, horizon, scenario and repetition is in exactly one file. ARIMA, SARIMAX, Prophet and
+NeuralProphet use the settings tuned at each horizon (see "Tuning"). The paper's runs were made in batches on
+a SLURM cluster (`slurm/run_experiments.sh`, `slurm/cov_submit.sh`; these scripts write the batch names of
+that time) and on a second machine with the same settings; the shipped files hold the rows the paper uses,
+regrouped by model family.
 
 To redo all runs on one machine (several weeks; TabPFN-TS needs a GPU to finish in reasonable time):
 
 ```bash
-bash run_paper_experiments.sh   # or one group: baselines | perhorizon | covariates | tabpfn | version | calenc
+bash run_paper_experiments.sh   # or one group: tabpfn_ts | gradient_boosting | statistical | neural | appendix
 ```
 
-It writes to the same version names without the `L`, as `.csv` files. The shipped results are `.csv.gz`
+It writes to the same group names, as `.csv` files. The shipped results are `.csv.gz`
 files with the same names, and the analysis reads both. So move the shipped results out first (the script
 stops if they are there):
 
@@ -209,12 +220,13 @@ TRAIN_HOURS=2184 N_FOLDS=52 TUNE_FOLDS=91 SCALE_ON_HISTORY=1 DIRECT_ORIGIN_STRID
 ONLY_SCENARIOS=clean_only,degraded python forecasting/main.py --cities london_2024_2025 --models xgboost_direct
 ```
 
-The analysis reads only the versions listed in `VERSIONS` (`analysis/load_results.py`); to include a run
-under another name (here `myrun`), add `("myrun", True)` to that list.
+The analysis reads only the groups listed in `GROUPS` (`analysis/load_results.py`); to include a run under
+another name (here `myrun`), add `"myrun"` to that list. A model, city, horizon, scenario and fold found in
+two files stops the analysis with an error.
 
-The per-horizon runs (`STAT_PER_HORIZON=1`) skip a horizon whose tuned settings equal the 24-h settings if
-the 24-h-tuned results of that horizon already exist (`PERH_FALLBACK_VERSIONS` in
-`forecasting/run_experiments.py`); the analysis then uses those. So run the 24-h-tuned group first.
+ARIMA, SARIMAX, Prophet and NeuralProphet run at 24 h with the 24-h tuning and at 6, 48 and 168 h with
+`STAT_PER_HORIZON=1`, the settings tuned at that horizon; where that tuning found the same settings as at
+24 h, the model is the same.
 
 ### Tuning
 
@@ -231,7 +243,7 @@ TRAIN_HOURS=2184 N_FOLDS=52 TUNE_FOLDS=91 SCALE_ON_HISTORY=1 DIRECT_ORIGIN_STRID
 python forecasting/models/tuning/tune_sarimax.py --city london_2024_2025 --scenario no_weather
 ```
 
-XGBoost and XGBoost-TS (100 trials, at most 42 h per search, as in the paper; `slurm/tune_task.sh`):
+XGBoost and XGBoost-TS (100 trials; at most 42 h per XGBoost search, as in the paper; `slurm/tune_task.sh`):
 
 ```bash
 export TRAIN_HOURS=2184 N_FOLDS=52 TUNE_FOLDS=91 SCALE_ON_HISTORY=1 DIRECT_ORIGIN_STRIDE=6 TUNE_TIMEOUT_H=42 TRAIN_LOSS=mae
@@ -252,7 +264,7 @@ node (`bash slurm/run_experiments.sh y25_timing <job to wait for>` on SLURM; it 
 
 ## Reproducing the tables, figures and numbers
 
-All in one run (30-60 min), with the results of this repository:
+All in one run (a few minutes), with the results of this repository:
 
 ```bash
 bash analysis/run_all.sh results paper_check
@@ -272,7 +284,9 @@ with `diff -r`). Part 2 writes into
 `paper_check/core`, `paper_check/tables`, `paper_check/figures` and `paper_check/ci_checks`; their reference
 copies are `results/paper/core`, `results/paper/tables`, `results/paper/figure_numbers.csv` and
 `results/paper/ci_checks`. The figure files are named `fig_<name>.pdf`; in the paper's LaTeX source they are
-`fig_<name>_y25.pdf`. `tables_tex.py` writes the LaTeX rows of the result tables as in the paper (`paper_check/tables/tex/`).
+`fig_<name>_y25.pdf`. The paper uses 8 of them: `datasets`, `mase_by_scenario`, `skill_score_heatmap`,
+`mase_by_horizon`, `win_rate_heatmap`, `scenario_skill_score_heatmap`, `scenario_win_rate_heatmap` and
+`gain_and_lead`; the others (and the PNG copies) are extra views of the same numbers. `tables_tex.py` writes the LaTeX rows of the result tables as in the paper (`paper_check/tables/tex/`).
 Some CSV files can differ from the reference copies in the last digits (about 1e-14, floating-point
 rounding); compare the LaTeX rows and the reports, which are rounded as in the paper.
 
