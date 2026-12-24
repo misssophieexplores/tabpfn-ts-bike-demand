@@ -12,121 +12,15 @@ import pandas as pd
 import pytest
 
 from config import ForecastConfig
-from weather.weather_degradation import (
-    degrade_weather_forecast,
-    prepare_degradation_parameters,
-    degrade_weather_dataset,
-    precipitation_detection_rates,
-    precipitation_event_statistics,
-)
+from weather.weather_degradation import prepare_degradation_parameters
 from weather.weather_processor import WeatherProcessor
 
 # Noise-magnitude sensitivity scenarios: not in the default config, but the mechanism stays available and tested.
 SENSITIVITY_SCALES = {"degraded": 1.0, "degraded_x050": 0.5, "degraded_x150": 1.5}
 
 
-class TestWeatherDegradation:
-    """Unit tests for individual degradation functions"""
-    
-    def test_temperature_degradation_reasonable(self):
-        """Test temperature degradation produces reasonable values"""
-        rng = np.random.default_rng(seed=42)
-        actual = 15.0
-        degraded = degrade_weather_forecast(actual, 'temperature', 24, rng=rng)
-        
-        # Should be within reasonable range (e.g., ±10°C)
-        assert abs(degraded - actual) < 10.0, f"Degraded temp {degraded} too far from actual {actual}"
-    
-    def test_wind_speed_non_negative(self):
-        """Test wind speed is never negative"""
-        rng = np.random.default_rng(seed=42)
-        
-        # Test multiple values
-        for actual in [0.5, 1.0, 5.0]:
-            degraded = degrade_weather_forecast(actual, 'wind_speed', 168, rng=rng)
-            assert degraded >= 0, f"Wind speed {degraded} is negative!"
-    
-    def test_reproducibility(self):
-        """Test same seed produces identical results"""
-        rng1 = np.random.default_rng(seed=42)
-        rng2 = np.random.default_rng(seed=42)
-        
-        actual = 15.0
-        deg1 = degrade_weather_forecast(actual, 'temperature', 24, rng=rng1)
-        deg2 = degrade_weather_forecast(actual, 'temperature', 24, rng=rng2)
-        
-        assert deg1 == deg2, "Same seed should produce identical results"
-    
-    def test_different_seeds_different_results(self):
-        """Test different seeds produce different results"""
-        rng1 = np.random.default_rng(seed=42)
-        rng2 = np.random.default_rng(seed=99)
-        
-        actual = 15.0
-        deg1 = degrade_weather_forecast(actual, 'temperature', 24, rng=rng1)
-        deg2 = degrade_weather_forecast(actual, 'temperature', 24, rng=rng2)
-        
-        assert deg1 != deg2, "Different seeds should produce different results"
-    
-    def test_precipitation_event_detection(self):
-        """Dry hours get false alarms with P(false alarm | dry), wet hours are
-        missed with the miss rate (single-value function)."""
-        wet_fraction = 0.06
-        miss_rate, fa_prob = precipitation_detection_rates(24, wet_fraction)
-        rng = np.random.default_rng(seed=42)
-        n = 20000
-        dry = np.array([degrade_weather_forecast(0.0, 'precipitation', 24, rng=rng,
-                                                 wet_fraction=wet_fraction) for _ in range(n)])
-        wet = np.array([degrade_weather_forecast(2.0, 'precipitation', 24, rng=rng,
-                                                 wet_fraction=wet_fraction) for _ in range(n)])
-        assert (dry > 0).mean() == pytest.approx(fa_prob, abs=0.005)
-        assert (wet == 0).mean() == pytest.approx(miss_rate, abs=0.015)
-
-    def test_precipitation_requires_wet_fraction(self):
-        with pytest.raises(ValueError):
-            degrade_weather_forecast(0.0, 'precipitation', 24, rng=np.random.default_rng(0))
-
-    def test_event_statistics_hit_cited_values(self):
-        """Miss rate and FAR pass through the cited Sukovich et al. (2014)
-        values: Day 1 (24 h) 35 %, Day 2 (48 h) 45 %, 50 % cap from 60 h
-        (Day 3: 45-55 %)."""
-        for h, expected in [(24, 0.35), (48, 0.45), (60, 0.50), (72, 0.50), (168, 0.50)]:
-            miss_rate, far = precipitation_event_statistics(h)
-            assert miss_rate == pytest.approx(expected)
-            assert far == pytest.approx(expected)
-
-    def test_false_alarm_probability_formula(self):
-        """P(false alarm | dry) = FAR / (1 - FAR) * POD * p / (1 - p), with FAR
-        the false alarm RATIO of Sukovich et al. (2014)."""
-        h, p = 24, 0.06
-        miss_rate_src, far = precipitation_event_statistics(h)
-        pod = 1 - miss_rate_src
-        miss_rate, fa_prob = precipitation_detection_rates(h, p)
-        assert miss_rate == pytest.approx(1 - pod)
-        assert fa_prob == pytest.approx(far / (1 - far) * pod * p / (1 - p))
-        assert fa_prob < 0.05                      # a few percent, not ~35%
-        assert precipitation_detection_rates(h, 0.0)[1] == 0.0
-        assert precipitation_detection_rates(h, 1.0)[1] == 0.0
-        with pytest.raises(ValueError):
-            precipitation_detection_rates(h, 1.5)
-
-    def test_simulated_forecasts_reproduce_source_far_and_pod(self):
-        """The degraded series must reproduce the published statistics
-        (Day 1: FAR 0.35, POD 0.65; Day 2: FAR 0.45, POD 0.55):
-        FAR = false alarms / forecast events, POD = hits / observed events."""
-        rng = np.random.default_rng(1)
-        n, p = 100_000, 0.06
-        rain = np.where(rng.random(n) < p, rng.gamma(0.7, 1.5, n) + 0.1, 0.0)
-        df = pd.DataFrame({'Rainfall': rain})
-        mapping = {'Rainfall': 'precipitation'}
-        params = {'solar_cap': 1.0, 'wet_fraction': float((rain > 0).mean())}
-        obs = rain > 0
-        for h, far_source, pod_source in [(24, 0.35, 0.65), (48, 0.45, 0.55)]:
-            deg = degrade_weather_dataset(df, h, params, mapping, seed=h)['Rainfall'].to_numpy()
-            fc = deg > 0
-            hits, false_alarms = (obs & fc).sum(), (~obs & fc).sum()
-            assert false_alarms / (false_alarms + hits) == pytest.approx(far_source, abs=0.02)
-            assert hits / obs.sum() == pytest.approx(pod_source, abs=0.02)
+class TestDegradationInputs:
+    """Statistics of the training window that the weather-error model uses"""
 
     def test_wet_fraction_ignores_snow_depth(self):
         """Wet hour = precipitation > 0. Snow depth (type 'snow_depth') is not
@@ -160,328 +54,10 @@ class TestWeatherDegradation:
         
         assert 'solar_cap' in params
         assert params['solar_cap'] > 0
-    
-    def test_degrade_dataframe(self):
-        """Test dataframe degradation"""
-        column_mapping = {
-            'Temperature': 'temperature',
-            'Humidity': 'humidity',
-            'Wind speed': 'wind_speed',
-            'Solar Radiation': 'solar_radiation',
-        }
-
-        df = pd.DataFrame({
-            'Temperature': [15.0, 16.0, 17.0],
-            'Humidity': [60.0, 65.0, 70.0],
-            'Wind speed': [2.0, 3.0, 4.0],
-            'Solar Radiation': [1.5, 2.0, 2.5]
-        })
-        
-        params = prepare_degradation_parameters(df, column_mapping)
-        
-        df_degraded = degrade_weather_dataset(
-            df, 24, params, column_mapping,
-            seed=42
-        )
-        
-        assert df_degraded.shape == df.shape
-        assert list(df_degraded.columns) == list(df.columns)
-        assert not df_degraded.equals(df)
-
-    def _make_weather_processor(self):
-        """Helper: minimal config + WeatherProcessor that doesn't need real data.
-        These tests cover the "literature" error model (no timestamps needed);
-        the measured NWP model is tested in TestMeasuredNWPModel."""
-        config = ForecastConfig()
-        config.dataset_name = "test"
-        config.degradation_model = "literature"
-        config.degradation_seed = 42
-        config.weather_covariates = [
-            'Temperature', 'Humidity', 'Wind speed', 'Solar Radiation',
-            'Rainfall', 'Snowfall',
-        ]
-        config.weather_degradation_mapping = {
-            'Temperature': 'temperature',
-            'Humidity': 'humidity',
-            'Wind speed': 'wind_speed',
-            'Solar Radiation': 'solar_radiation',
-            'Rainfall': 'precipitation',
-            'Snowfall': 'snow_depth',
-        }
-        config.holiday_col = None
-        config.season_col = None
-        return WeatherProcessor(config)
-
-    def _make_test_df(self, n_rows=24):
-        """Helper: synthetic weather DataFrame with n_rows rows."""
-        rng = np.random.default_rng(seed=0)
-        return pd.DataFrame({
-            'Temperature':    rng.normal(15, 5, n_rows),
-            'Humidity':       rng.uniform(40, 90, n_rows),
-            'Wind speed':     rng.uniform(0.5, 8, n_rows),
-            'Solar Radiation': rng.uniform(0, 3, n_rows),
-            'Rainfall':       np.zeros(n_rows),
-            'Snowfall':       np.zeros(n_rows),
-        })
-
-    def test_train_data_never_degraded(self):
-        """Training data must be identical for clean_only and degraded scenarios.
-
-        In an operational setting the model is trained on observed weather, not
-        NWP forecasts.  Degrading training covariates would conflate fitting-time
-        and inference-time uncertainty, so prepare_weather_data(..., split='train')
-        must always return clean data regardless of scenario.
-        """
-        processor = self._make_weather_processor()
-        df = self._make_test_df()
-
-        X_train_clean = processor.prepare_weather_data(
-            df, 'clean_only', horizon=24, fold_idx=0, split='train'
-        )
-        # every degraded scenario, including optional sensitivity ones
-        processor.config.degradation_scales = dict(SENSITIVITY_SCALES)
-        for scenario in processor.config.degradation_scales:
-            X_train_deg = processor.prepare_weather_data(
-                df, scenario, horizon=24, fold_idx=0, split='train'
-            )
-
-            pd.testing.assert_frame_equal(
-                X_train_clean.reset_index(drop=True),
-                X_train_deg.reset_index(drop=True),
-                check_like=True,
-                obj=f"Training data should be identical for clean_only and {scenario}"
-            )
-
-    def test_noise_grows_with_lead_time(self):
-        """Test error magnitude increases from first to last row of the test window.
-
-        Row i is degraded with lead time (i+1) hours, so the second half of the
-        test window should have larger absolute errors than the first half on
-        average.  Verified across multiple fold seeds to guard against stochastic
-        failures on any single seed.
-        """
-        processor = self._make_weather_processor()
-        horizon = 48
-        df = self._make_test_df(n_rows=horizon)
-
-        wins = 0
-        n_trials = 10
-        for fold_idx in range(n_trials):
-            # The train split provides the degradation parameters (solar cap)
-            processor.prepare_weather_data(
-                df, 'degraded', horizon=horizon, fold_idx=fold_idx, split='train'
-            )
-            X_clean = processor.prepare_weather_data(
-                df, 'clean_only', horizon=horizon, fold_idx=fold_idx, split='test'
-            )
-            X_deg = processor.prepare_weather_data(
-                df, 'degraded', horizon=horizon, fold_idx=fold_idx, split='test'
-            )
-
-            errors = (X_deg['Temperature'] - X_clean['Temperature']).abs()
-            first_half  = errors.iloc[:horizon // 2].mean()
-            second_half = errors.iloc[horizon // 2:].mean()
-            if second_half > first_half:
-                wins += 1
-
-        # Expect the second half to be noisier in the large majority of trials
-        assert wins >= 7, (
-            f"Expected noise to grow with lead time in ≥7/10 trials, got {wins}/10"
-        )
-    # ------------------------------------------------------------------
-    # Regression tests for fixes that change results
-    # ------------------------------------------------------------------
-    def test_degraded_test_requires_train_split(self):
-        """The test split cannot be degraded before the train split of the fold."""
-        processor = self._make_weather_processor()
-        with pytest.raises(RuntimeError):
-            processor.prepare_weather_data(
-                self._make_test_df(), 'degraded', horizon=24, fold_idx=0, split='test'
-            )
-
-    def test_solar_cap_from_training_fold(self):
-        """Degraded solar radiation is capped at the 99.5th percentile of the
-        clean TRAINING fold, not of the test window."""
-        processor = self._make_weather_processor()
-        train = self._make_test_df(n_rows=720)
-        train['Solar Radiation'] = np.linspace(0, 1.0, 720)
-        test = self._make_test_df(n_rows=168)
-        test['Solar Radiation'] = 3.0          # far above the training cap
-        processor.prepare_weather_data(train, 'degraded', horizon=168, fold_idx=0, split='train')
-        cap = np.percentile(train['Solar Radiation'], 99.5)
-        assert processor.degradation_params['solar_cap'] == pytest.approx(cap)
-        X_deg = processor.prepare_weather_data(test, 'degraded', horizon=168, fold_idx=0, split='test')
-        assert X_deg['Solar Radiation'].max() <= cap + 1e-12
-
-    def test_seeds_unique_across_horizons(self):
-        """fold 18 at h=6 and fold 0 at h=24 had the same seed with the old
-        formula (base_seed + fold_idx + horizon); they must differ now."""
-        processor = self._make_weather_processor()
-        df = self._make_test_df(n_rows=6)
-        out = []
-        for horizon, fold_idx in [(6, 18), (24, 0)]:
-            processor.prepare_weather_data(df, 'degraded', horizon=horizon, fold_idx=fold_idx, split='train')
-            X = processor.prepare_weather_data(df, 'degraded', horizon=horizon, fold_idx=fold_idx, split='test')
-            out.append(X['Temperature'].values - df['Temperature'].values)
-        assert not np.allclose(out[0], out[1])
-
-    def test_dry_cold_window_float_columns(self):
-        """Cold, dry test window: the precipitation and snow-depth columns
-        come out as float (pandas >= 3 rejects floats in an int column)."""
-        processor = self._make_weather_processor()
-        df = self._make_test_df(n_rows=6)
-        df['Temperature'] = -5.0
-        for fold_idx in range(50):
-            processor.prepare_weather_data(df, 'degraded', horizon=6, fold_idx=fold_idx, split='train')
-            X = processor.prepare_weather_data(df, 'degraded', horizon=6, fold_idx=fold_idx, split='test')
-            assert X['Rainfall'].dtype.kind == 'f' and X['Snowfall'].dtype.kind == 'f'
-
-    def test_one_false_alarm_draw_per_hour(self):
-        """Dry test window: the share of hours with forecast precipitation
-        equals P(false alarm | dry). The wet-hour share comes from the
-        training fold; snow lying on the ground does not make an hour wet."""
-        processor = self._make_weather_processor()
-        horizon, n_folds = 24, 400
-        train = self._make_test_df(n_rows=720)
-        train['Rainfall'] = np.where(np.arange(720) % 20 == 0, 1.0, 0.0)   # 5 % wet hours
-        train['Snowfall'] = 3.0                                           # snow on the ground: not wet
-        test = self._make_test_df(n_rows=horizon)                         # completely dry
-        shares = []
-        for fold_idx in range(n_folds):
-            processor.prepare_weather_data(train, 'degraded', horizon=horizon, fold_idx=fold_idx, split='train')
-            X = processor.prepare_weather_data(test, 'degraded', horizon=horizon, fold_idx=fold_idx, split='test')
-            shares.append((X['Rainfall'] > 0).mean())
-            assert (X['Snowfall'] == 3.0).all()                           # persistence
-        assert processor.degradation_params['wet_fraction'] == pytest.approx(0.05)
-        expected = np.mean([precipitation_detection_rates(lt, 0.05)[1] for lt in range(1, horizon + 1)])
-        assert np.mean(shares) == pytest.approx(expected, abs=0.006)
-
-    def test_dry_training_fold_gives_no_false_alarms(self):
-        """No wet hour in the training fold: wet-hour share 0, no false alarms."""
-        processor = self._make_weather_processor()
-        df = self._make_test_df(n_rows=48)
-        for fold_idx in range(20):
-            processor.prepare_weather_data(df, 'degraded', horizon=48, fold_idx=fold_idx, split='train')
-            X = processor.prepare_weather_data(df, 'degraded', horizon=48, fold_idx=fold_idx, split='test')
-            assert (X['Rainfall'] == 0).all() and (X['Snowfall'] == 0).all()
-
-    # ------------------------------------------------------------------
-    # Noise-magnitude sensitivity (degraded scenarios with noise_scale)
-    # ------------------------------------------------------------------
-    def test_degraded_scenarios_in_config(self):
-        """'degraded' is the calibrated model (1.0); v8 adds the ablations
-        1.5 x and 2 x; every degraded scenario is in weather_scenarios and
-        recognised by is_degraded()."""
-        config = ForecastConfig()
-        assert config.degradation_scales == {'degraded': 1.0, 'degraded_x150': 1.5, 'degraded_x200': 2.0}
-        assert config.weather_scenarios == ['all_weather', 'clean_only', 'degraded',
-                                            'degraded_x150', 'degraded_x200']
-        for scenario in config.degradation_scales:
-            assert config.is_degraded(scenario)
-            assert scenario in config.weather_scenarios
-        assert not config.is_degraded('clean_only')
-        assert not config.is_degraded('all_weather')
-
-    def test_degraded_is_unscaled_model(self):
-        """'degraded' passes noise_scale=1.0: its output equals
-        degrade_weather_dataset with the default noise_scale (the calibrated
-        error model, same seed)."""
-        processor = self._make_weather_processor()
-        horizon, fold_idx = 24, 5
-        df = self._make_test_df(n_rows=horizon)
-        df['Rainfall'] = np.tile([0.0, 2.0], horizon // 2)
-        processor.prepare_weather_data(df, 'degraded', horizon=horizon, fold_idx=fold_idx, split='train')
-        X = processor.prepare_weather_data(df, 'degraded', horizon=horizon, fold_idx=fold_idx, split='test')
-        expected = degrade_weather_dataset(
-            df[X.columns], horizon, processor.degradation_params,
-            processor.config.weather_degradation_mapping,
-            seed=processor.config.degradation_seed + 10000 * horizon + fold_idx,
-            lead_times=np.arange(1, horizon + 1),
-        )
-        pd.testing.assert_frame_equal(X, expected)
-
-    def test_noise_scales_share_random_numbers(self):
-        """All degraded scenarios of a (horizon, fold) use the same random
-        numbers; only the error magnitude differs. Temperature errors
-        (additive Gaussian, no clipping) are proportional to the scale, and
-        the wet/dry pattern of precipitation (event detection, not scaled) is
-        the same in every scenario."""
-        processor = self._make_weather_processor()
-        processor.config.degradation_scales = dict(SENSITIVITY_SCALES)
-        horizon = 48
-        df = self._make_test_df(n_rows=horizon)
-        df['Temperature'] = 25.0
-        df['Rainfall'] = np.tile([0.0, 2.0], horizon // 2)
-        out = {}
-        for scenario in processor.config.degradation_scales:
-            processor.prepare_weather_data(df, scenario, horizon=horizon, fold_idx=3, split='train')
-            out[scenario] = processor.prepare_weather_data(
-                df, scenario, horizon=horizon, fold_idx=3, split='test'
-            )
-        err_1 = out['degraded']['Temperature'] - df['Temperature']
-        wet_1 = out['degraded']['Rainfall'] > 0
-        for scenario, scale in processor.config.degradation_scales.items():
-            err = out[scenario]['Temperature'] - df['Temperature']
-            np.testing.assert_allclose(err, scale * err_1, rtol=1e-9, atol=1e-9)
-            wet = out[scenario]['Rainfall'] > 0
-            assert (wet == wet_1).all(), f"{scenario}: precipitation events differ from 'degraded'"
-
-    def test_negative_noise_scale_raises(self):
-        with pytest.raises(ValueError):
-            degrade_weather_forecast(15.0, 'temperature', 24,
-                                     rng=np.random.default_rng(0), noise_scale=-0.5)
-
-    def test_fold_idx_out_of_range(self):
-        processor = self._make_weather_processor()
-        df = self._make_test_df()
-        processor.prepare_weather_data(df, 'degraded', horizon=24, fold_idx=0, split='train')
-        with pytest.raises(ValueError):
-            processor.prepare_weather_data(df, 'degraded', horizon=24, fold_idx=10000, split='test')
-
-    def test_no_phase_correction_snow_depth_persistence(self):
-        """London/Washington column names: precipitation stays in the
-        precipitation column at any temperature (no rain/snow phase
-        correction); snow depth is the value of the last training hour in
-        every test hour, whatever the test window's own snow depth."""
-        config = ForecastConfig()
-        config.dataset_name = "test"
-        config.weather_covariates = ['temperature_c', 'solar_radiation_wm2', 'precipitation_mm', 'snow_depth_cm']
-        config.weather_degradation_mapping = {
-            'temperature_c': 'temperature', 'solar_radiation_wm2': 'solar_radiation',
-            'precipitation_mm': 'precipitation', 'snow_depth_cm': 'snow_depth',
-        }
-        config.holiday_col = None
-        config.season_col = None
-        config.degradation_seed = 42
-        config.degradation_model = "literature"
-        processor = WeatherProcessor(config)
-        n = 48
-        train = pd.DataFrame({'temperature_c': np.full(720, -5.0),
-                              'solar_radiation_wm2': np.full(720, 100.0),
-                              'precipitation_mm': np.where(np.arange(720) % 4 == 0, 1.0, 0.0),
-                              'snow_depth_cm': np.linspace(10.0, 6.0, 720)})
-        test = pd.DataFrame({'temperature_c': np.full(n, -5.0),         # cold: the old code moved rain to snow
-                             'solar_radiation_wm2': np.full(n, 100.0),
-                             'precipitation_mm': np.full(n, 2.0),
-                             'snow_depth_cm': np.linspace(0.0, 20.0, n)})
-        processor.prepare_weather_data(train, 'degraded', horizon=n, fold_idx=0, split='train')
-        X = processor.prepare_weather_data(test, 'degraded', horizon=n, fold_idx=0, split='test')
-        assert (X['precipitation_mm'] > 0).sum() > n // 3      # hits stay precipitation
-        assert (X['snow_depth_cm'] == 6.0).all()                # last training hour
-
-    def test_two_precipitation_columns_rejected(self):
-        """Snowfall or snow depth mapped as 'precipitation' next to rain is
-        rejected (one total-precipitation column per city)."""
-        processor = self._make_weather_processor()
-        processor.config.weather_degradation_mapping['Snowfall'] = 'precipitation'
-        df = self._make_test_df()
-        processor.prepare_weather_data(df, 'degraded', horizon=24, fold_idx=0, split='train')
-        with pytest.raises(ValueError):
-            processor.prepare_weather_data(df, 'degraded', horizon=24, fold_idx=0, split='test')
 
 
 # ======================================================================
-# Measured NWP error model (config.degradation_model = "nwp_measured")
+# Weather-error model (weather/nwp_error_model.py)
 # ======================================================================
 import importlib
 import json
@@ -490,14 +66,13 @@ from weather.nwp_error_model import (
     capped_mean_log, capped_lognormal, clipped_mean_shift, clipped_normal_shift, RAIN_CAP_FACTOR,
 )
 
-CITY_MODULES = {"seoul": "config_seoul", "london": "config_london", "washington": "config_washington"}
+CITIES = ("seoul_2024_2025", "london_2024_2025", "washington_2024_2025")
 
 
 def _city_config(city):
-    config = importlib.import_module(CITY_MODULES[city]).get_config()
-    calib = Path(__file__).resolve().parent.parent / str(config.nwp_calibration_file)
-    if not calib.exists():   # the Seoul calibration of the 2011-2018 data is not in the public repository
-        pytest.skip(f"{calib.name} not in the repository")
+    """City config; every calibration run may be replayed (nwp_past_runs_only is tested in test_revision_unit.py)."""
+    config = importlib.import_module("cities").get_config(city)
+    config.nwp_past_runs_only = False
     return config
 
 
@@ -549,7 +124,6 @@ class TestMeasuredNWPModel:
 
     def test_default_model_and_city_settings(self):
         cfg = ForecastConfig()
-        assert cfg.degradation_model == "nwp_measured"
         assert cfg.nwp_fresh_forecast and cfg.nwp_remove_bias and cfg.nwp_seasonal_rain
         assert cfg.nwp_rain_intensity_dependent
         assert cfg.nwp_rain_frequency_unbiased
@@ -561,12 +135,57 @@ class TestMeasuredNWPModel:
                                            "rain_freq_unbiased,rain_amount_unbiased)")
         cfg.nwp_rain_frequency_unbiased = False      # amounts are balanced only with frequencies
         assert cfg.degradation_label() == "nwp_measured(fresh,with_bias,seasonal_rain,intensity_miss)"
-        for city in CITY_MODULES:
+        for city in CITIES:
             config = _city_config(city)
             assert config.timezone
             model = load_error_model(config.nwp_calibration_file)
             assert model.tqw_errors.shape[1:] == (MAX_LEAD + 1, 3)
             assert np.isfinite(model.tqw_errors[:, 1:, :]).all(axis=(1, 2)).sum() > 500
+
+    def test_degraded_scenarios_in_config(self):
+        """'degraded' is the calibrated model (1.0); the ablations are 1.5 x and 2 x; every degraded scenario
+        is in weather_scenarios and recognised by is_degraded()."""
+        config = ForecastConfig()
+        assert config.degradation_scales == {'degraded': 1.0, 'degraded_x150': 1.5, 'degraded_x200': 2.0}
+        assert config.weather_scenarios == ['clean_only', 'degraded', 'degraded_x150', 'degraded_x200']
+        assert all(config.is_degraded(s) for s in config.degradation_scales)
+        assert not config.is_degraded('clean_only')
+
+    def test_train_data_never_degraded(self):
+        """Training covariates are the observed weather in every scenario."""
+        proc = _processor("london_2024_2025")
+        df = _synthetic_city_data(proc.config, "2025-06-01", 720, rain_every=7)
+        clean = proc.prepare_weather_data(df, 'clean_only', horizon=24, fold_idx=0, split='train')
+        for scenario in proc.config.degradation_scales:
+            pd.testing.assert_frame_equal(
+                clean, proc.prepare_weather_data(df, scenario, horizon=24, fold_idx=0, split='train'))
+
+    def test_degraded_test_requires_train_split(self):
+        proc = _processor("london_2024_2025")
+        df = _synthetic_city_data(proc.config, "2025-06-01", 24)
+        with pytest.raises(RuntimeError):
+            proc.prepare_weather_data(df, 'degraded', horizon=24, fold_idx=0, split='test')
+
+    def test_seed_range_and_seeds_across_horizons(self):
+        """fold_idx >= 10000 would collide with the next horizon; fold 18 at 6 h and fold 0 at 24 h differ."""
+        proc = _processor("london_2024_2025")
+        df = _synthetic_city_data(proc.config, "2025-06-01", 726)
+        train, test = df.iloc[:720], df.iloc[720:]
+        proc.prepare_weather_data(train, 'degraded', horizon=6, fold_idx=0, split='train')
+        with pytest.raises(ValueError):
+            proc.prepare_weather_data(test, 'degraded', horizon=6, fold_idx=10000, split='test')
+        a = proc.prepare_weather_data(test, 'degraded', horizon=6, fold_idx=18, split='test')
+        b = proc.prepare_weather_data(test, 'degraded', horizon=24, fold_idx=0, split='test')
+        assert not np.allclose(a['temperature_c'], b['temperature_c'])
+
+    def test_two_precipitation_columns_rejected(self):
+        proc = _processor("london_2024_2025")
+        df = _synthetic_city_data(proc.config, "2025-06-01", 744)
+        proc.config.weather_degradation_mapping = {**proc.config.weather_degradation_mapping,
+                                                   'snow_depth_cm': 'precipitation'}
+        proc.prepare_weather_data(df.iloc[:720], 'degraded', horizon=24, fold_idx=0, split='train')
+        with pytest.raises(ValueError, match="precipitation columns"):
+            proc.prepare_weather_data(df.iloc[720:], 'degraded', horizon=24, fold_idx=0, split='test')
 
     def test_run_and_lead_times(self):
         """Issue time = first test hour - 1 h; newest 00/12 UTC run that is
@@ -590,10 +209,10 @@ class TestMeasuredNWPModel:
     def test_seasonal_rain_parameters(self):
         """Rain error rates per time of year: 12 monthly bins, linear
         interpolation by day of year (weights sum to 1, a bin centre gets its
-        own values); year-round values when switched off. Seoul rain is
-        measured against the station, London and Washington against ERA5.
+        own values); year-round values when switched off. Rain is measured
+        against ERA5 in every city.
         Washington's forecast misses summer rain more often than winter rain."""
-        for city in CITY_MODULES:
+        for city in CITIES:
             model = load_error_model(_city_config(city).nwp_calibration_file)
             assert model.season_doy is not None and model.miss_rate_seasonal.shape == (12, MAX_LEAD + 1)
             assert model.has_intensity_miss
@@ -617,15 +236,15 @@ class TestMeasuredNWPModel:
             # precipitation is missed more often at 24 h in every city.
             assert model.miss_rate_intensity[0, 24] > model.miss_rate_intensity[1, 24]
             ref = json.loads(model.summary)["precipitation"]["reference"]
-            assert ("NOAA ISD" in ref) if city == "seoul" else ("era5" in ref.lower())
-        dc = load_error_model(_city_config("washington").nwp_calibration_file)
+            assert "era5" in ref.lower()
+        dc = load_error_model(_city_config("washington_2024_2025").nwp_calibration_file)
         assert dc.rain_params(196)[0][24] > dc.rain_params(15)[0][24]
 
     def test_rain_intensity_switch_changes_miss_detection(self):
         """With intensity dependence on, the same random draw can miss light
         precipitation and detect >=1 mm/h precipitation. With it off both
         hours use the same previous overall miss rate."""
-        model = load_error_model(_city_config("seoul").nwp_calibration_file)
+        model = load_error_model(_city_config("seoul_2024_2025").nwp_calibration_file)
         intensity = model.rain_miss_rates(196, seasonal=True, intensity_dependent=True)
         L = 24
         assert intensity[0, L] > intensity[1, L]
@@ -651,13 +270,15 @@ class TestMeasuredNWPModel:
     def test_rain_frequency_option(self):
         """nwp_rain_frequency_unbiased (default on): false alarms equal misses,
         so the degraded data are wet about as often as the clean data;
-        off: the measured false-alarm ratio (Seoul's raw forecast is wet
-        about twice as often as the station)."""
+        off: the measured false-alarm ratio, i.e. on average (1 - POD) misses
+        and FAR / (1 - FAR) x POD false alarms per wet hour."""
         assert ForecastConfig().nwp_rain_frequency_unbiased
         ratio = {}
         for unbiased in (False, True):
-            proc = _processor("seoul")
+            proc = _processor("seoul_2024_2025")
             proc.config.nwp_rain_frequency_unbiased = unbiased
+            proc.config.nwp_rain_intensity_dependent = False
+            model, expected = load_error_model(proc.config.nwp_calibration_file), []
             n_obs = n_fc = 0
             for fold in range(120):
                 start = pd.Timestamp("2018-06-01") + pd.Timedelta(hours=int(31 * fold))
@@ -665,12 +286,17 @@ class TestMeasuredNWPModel:
                 train, test = df.iloc[:720], df.iloc[720:].reset_index(drop=True)
                 proc.prepare_weather_data(train, "degraded", horizon=48, fold_idx=fold, split="train")
                 X = proc.prepare_weather_data(test, "degraded", horizon=48, fold_idx=fold, split="test")
-                assert proc.last_degradation_info["rain_frequency_unbiased"] == unbiased
+                info = proc.last_degradation_info
+                assert info["rain_frequency_unbiased"] == unbiased
+                miss, far, _, _ = model.rain_params(pd.Timestamp(info["forecast_start_utc"]).dayofyear)
+                leads = np.arange(info["lead_first"], info["lead_last"] + 1)
+                expected.append(((1 - miss[leads]) / (1 - far[leads])).mean())
                 n_obs += int((test["precipitation_mm"] > 0).sum())
                 n_fc += int((X["precipitation_mm"] > 0).sum())
             ratio[unbiased] = n_fc / n_obs
         assert ratio[True] == pytest.approx(1.0, abs=0.2)
-        assert ratio[False] > 1.4
+        assert ratio[False] == pytest.approx(np.mean(expected), abs=0.1)
+        assert abs(np.mean(expected) - 1.0) > 0.03 and ratio[False] != ratio[True]
 
     def test_intensity_misses_and_false_alarm_balance_mixed_rain(self):
         """Intensity-dependent misses with light (<1 mm/h) and stronger rain
@@ -679,7 +305,7 @@ class TestMeasuredNWPModel:
         degraded data are wet about as often as the clean data; with
         nwp_rain_amount_unbiased their amounts also balance the missed amounts."""
         h = 48
-        for city in CITY_MODULES:
+        for city in CITIES:
             proc = _processor(city)
             cfg = proc.config
             assert cfg.nwp_rain_intensity_dependent and cfg.nwp_rain_frequency_unbiased
@@ -717,70 +343,6 @@ class TestMeasuredNWPModel:
             # nwp_rain_amount_unbiased: false alarms add about what misses remove
             assert n["fa_mm"] / n["miss_mm"] == pytest.approx(1.0, abs=0.25), city
 
-    def test_seoul_winter_split_station_and_forecast(self):
-        """Seoul November-March: the station's 3-hour totals (at 00, 03, ...,
-        21 KST) are split over their three hours, and the forecast is split
-        over the same windows (sum of the run's three hours / 3), so both
-        sides are compared alike. The month is taken in Korean time at the
-        end of the window, as for the bike data (data/build_weather_v7.py)."""
-        nwp_dir = str(Path(__file__).resolve().parent.parent / "weather" / "nwp")
-        if nwp_dir not in sys.path:
-            sys.path.insert(0, nwp_dir)
-        import analyze_nwp_errors as A
-        # window end and the Korean-time month rule
-        t = pd.DatetimeIndex(["2024-12-01 01:00", "2024-12-01 03:00", "2024-12-01 04:00"])
-        assert list(A.seoul_window_end(t)) == list(pd.DatetimeIndex(
-            ["2024-12-01 03:00", "2024-12-01 03:00", "2024-12-01 06:00"]))
-        utc = pd.DatetimeIndex(["2024-10-31 14:00",   # 31 Oct 23 KST, window ends 1 Nov 00 KST
-                                "2024-10-31 11:00",   # 31 Oct 20 KST, window ends 31 Oct 21 KST
-                                "2025-03-31 14:00",   # 31 Mar 23 KST, window ends 1 Apr 00 KST
-                                "2025-03-31 11:00"])  # 31 Mar 20 KST, window ends 31 Mar 21 KST
-        assert list(A.seoul_winter(utc)) == [True, False, False, True]
-        # station: a 3-hour total at 1 Nov 03 KST is split, one at 1 Apr 03 KST is not
-        idx = pd.date_range("2024-10-31 12:00", periods=12, freq="h").append(
-            pd.date_range("2025-03-31 12:00", periods=12, freq="h"))
-        s = pd.Series(0.0, index=idx)
-        s[pd.Timestamp("2024-10-31 18:00")] = 0.6
-        s[pd.Timestamp("2025-03-31 18:00")] = 0.6
-        r = A.spread_seoul_winter_precip(s)
-        np.testing.assert_allclose(r[pd.date_range("2024-10-31 16:00", periods=3, freq="h")], 0.2)
-        assert r[pd.Timestamp("2025-03-31 18:00")] == 0.6
-        assert r[pd.Timestamp("2025-03-31 17:00")] == 0.0
-        # forecast: split per run over the same windows; incomplete window -> NaN;
-        # April-October unchanged
-        v = pd.date_range("2024-12-01 01:00", periods=8, freq="h")
-        p = pd.DataFrame({"init": pd.Timestamp("2024-12-01 00:00"), "valid": v,
-                          "fc": [0.1, 0.0, 0.2, 0.3, 0.0, 0.0, 0.9, 0.0]})
-        q = A.split_seoul_winter_forecast(p)
-        np.testing.assert_allclose(q.fc[:6], [0.1, 0.1, 0.1, 0.1, 0.1, 0.1])
-        assert q.fc[6:].isna().all()                     # window 07-09 UTC has only 2 hours
-        assert abs(q.fc[:6].sum() - p.fc[:6].sum()) < 1e-12  # totals kept
-        p2 = p.assign(init=pd.Timestamp("2024-07-01 00:00"),
-                      valid=v - pd.Timestamp("2024-12-01") + pd.Timestamp("2024-07-01"))
-        pd.testing.assert_series_equal(A.split_seoul_winter_forecast(p2).fc, p2.fc)
-        # two runs are split separately
-        p3 = pd.concat([p.iloc[:3], p.iloc[:3].assign(init=pd.Timestamp("2024-11-30 12:00"),
-                                                      fc=[0.3, 0.3, 0.3])])
-        np.testing.assert_allclose(A.split_seoul_winter_forecast(p3).fc, [0.1] * 3 + [0.3] * 3)
-
-    def test_seoul_winter_wet_rule_same_for_station_and_forecast(self):
-        """Wet-hour rule of the calibration: Seoul winter split hours are wet
-        if their 3-hour total is >= 0.1 mm (split value >= 0.1/3), for the
-        station and the forecast alike; otherwise >= 0.1 mm/h."""
-        nwp_dir = str(Path(__file__).resolve().parent.parent / "weather" / "nwp")
-        if nwp_dir not in sys.path:
-            sys.path.insert(0, nwp_dir)
-        import build_nwp_calibration as B
-        vals = [0.1 / 3, 0.03, 0.05, 0.1]
-        winter = pd.DataFrame({"valid": pd.Timestamp("2025-01-10 03:00"), "ob": vals, "fc": vals})
-        summer = winter.assign(valid=pd.Timestamp("2025-07-10 03:00"))
-        ow, fw = B.precipitation_wet_masks(winter, "seoul")
-        assert list(ow) == list(fw) == [True, False, True, True]
-        ow, fw = B.precipitation_wet_masks(summer, "seoul")
-        assert list(ow) == list(fw) == [False, False, False, True]
-        ow, fw = B.precipitation_wet_masks(winter, "london")
-        assert list(ow) == list(fw) == [False, False, False, True]
-
     def test_rain_capped_at_training_maximum(self):
         """Degraded rain never exceeds the training fold's maximum of the
         column or, if larger, RAIN_CAP_FACTOR (2) x the hour's measured amount
@@ -788,7 +350,7 @@ class TestMeasuredNWPModel:
         without it): the lognormal amount error has no upper limit. With the
         switch, an hour above the training maximum keeps an amount error."""
         for caps_on, factor in ((True, RAIN_CAP_FACTOR), (False, 1.0)):
-            proc = _processor("seoul")
+            proc = _processor("seoul_2024_2025")
             cfg = proc.config
             cfg.nwp_mean_preserving_caps = caps_on
             n_below = n_wet = 0
@@ -822,7 +384,7 @@ class TestMeasuredNWPModel:
         an amount different from its observed x, at most RAIN_CAP_FACTOR x
         (2x), and its Monte Carlo mean over z is within 1 % of x. Without the
         switch the cap is x (only downward errors)."""
-        model = load_error_model(_city_config("seoul").nwp_calibration_file)
+        model = load_error_model(_city_config("seoul_2024_2025").nwp_calibration_file)
         n, L, x, tmax = 100_000, 24, 10.0, 4.0
         common = dict(precip=pd.DataFrame({"precipitation_mm": np.full(n, x)}), leads=np.full(n, L),
                       wet_fraction=0.1, u_miss=np.ones(n), u_fa=np.ones(n),
@@ -840,17 +402,17 @@ class TestMeasuredNWPModel:
         """Measured model: the three cities get different random numbers for
         the same horizon and fold; the same city always the same."""
         from weather.weather_processor import city_seed_term
-        terms = {c: city_seed_term(c) for c in CITY_MODULES}
+        terms = {c: city_seed_term(c) for c in CITIES}
         assert len(set(terms.values())) == 3 and city_seed_term(None) == 0
         out = []
-        for name in ("seoul", "seoul", "london"):
-            proc = _processor("seoul")
+        for name in ("seoul_2024_2025", "seoul_2024_2025", "london_2024_2025"):
+            proc = _processor("seoul_2024_2025")
             proc.config.dataset_name = name
             df = _synthetic_city_data(proc.config, "2018-05-01", 720 + 24)
             train, test = df.iloc[:720], df.iloc[720:].reset_index(drop=True)
             proc.prepare_weather_data(train, "degraded", horizon=24, fold_idx=3, split="train")
             X = proc.prepare_weather_data(test, "degraded", horizon=24, fold_idx=3, split="test")
-            out.append(X["Temperature"].to_numpy())
+            out.append(X["temperature_c"].to_numpy())
         np.testing.assert_array_equal(out[0], out[1])
         assert not np.allclose(out[0], out[2])
 
@@ -885,10 +447,10 @@ class TestMeasuredNWPModel:
     # after load_and_prepare_data (repeated autumn hour once, non-existent
     # spring hour present). (city, time zone, first test hour, change)
     DST_WINDOWS = [
-        ("london", "Europe/London", "2016-03-26 22:00", "spring"),          # 27 Mar 2016 01:00
-        ("london", "Europe/London", "2016-10-30 00:00", "autumn"),          # v7 fold
-        ("washington", "America/New_York", "2012-03-10 22:00", "spring"),   # 11 Mar 2012 02:00
-        ("washington", "America/New_York", "2012-11-04 00:00", "autumn"),   # v7 fold
+        ("london_2024_2025", "Europe/London", "2016-03-26 22:00", "spring"),          # 27 Mar 2016 01:00
+        ("london_2024_2025", "Europe/London", "2016-10-30 00:00", "autumn"),
+        ("washington_2024_2025", "America/New_York", "2012-03-10 22:00", "spring"),   # 11 Mar 2012 02:00
+        ("washington_2024_2025", "America/New_York", "2012-11-04 00:00", "autumn"),
     ]
 
     def test_leads_count_rows_across_clock_change(self):
@@ -941,7 +503,7 @@ class TestMeasuredNWPModel:
         with the matching start hour and season, minus the average error of
         all such runs (default), or unchanged (nwp_remove_bias=False). The run
         is reported in last_degradation_info."""
-        for city in CITY_MODULES:
+        for city in CITIES:
             for fresh, remove_bias in [(True, True), (False, False), (True, False)]:
                 proc = _processor(city, fresh, remove_bias)
                 cfg = proc.config
@@ -974,7 +536,7 @@ class TestMeasuredNWPModel:
                 np.testing.assert_allclose(X[tcol] - test[tcol], expected, atol=1e-9)
 
     def test_needs_timestamps(self):
-        proc = _processor("london")
+        proc = _processor("london_2024_2025")
         df = _synthetic_city_data(proc.config, "2016-01-01", 744)
         proc.prepare_weather_data(df.iloc[:720], "degraded", horizon=24, fold_idx=0, split="train")
         with pytest.raises(ValueError):
@@ -984,40 +546,38 @@ class TestMeasuredNWPModel:
         """Same run and same random numbers in every degraded scenario:
         temperature errors proportional to the scale, identical rain events
         and identical visibility-below-cap decisions."""
-        proc = _processor("seoul")
+        proc = _processor("washington_2024_2025")
         cfg = proc.config
         cfg.degradation_scales = dict(SENSITIVITY_SCALES)
         df = _synthetic_city_data(cfg, "2018-03-01", 720 + 168, rain_every=7)
-        df.loc[df.index % 3 == 0, "Visibility"] = 20.0            # at the Seoul cap
+        df.loc[df.index % 3 == 0, "visibility_km"] = 16.0            # at the Washington cap
         train, test = df.iloc[:720], df.iloc[720:].reset_index(drop=True)
         out = {}
         for scen in cfg.degradation_scales:
             proc.prepare_weather_data(train, scen, horizon=168, fold_idx=4, split="train")
             out[scen] = proc.prepare_weather_data(test, scen, horizon=168, fold_idx=4, split="test")
-        e1 = out["degraded"]["Temperature"] - test["Temperature"]
+        e1 = out["degraded"]["temperature_c"] - test["temperature_c"]
         wet1 = out["degraded"]["precipitation_mm"] > 0
-        below1 = out["degraded"]["Visibility"] < 20.0 - 1e-9
+        below1 = out["degraded"]["visibility_km"] < 16.0 - 1e-9
         for scen, scale in cfg.degradation_scales.items():
-            np.testing.assert_allclose(out[scen]["Temperature"] - test["Temperature"], scale * e1, atol=1e-9)
+            np.testing.assert_allclose(out[scen]["temperature_c"] - test["temperature_c"], scale * e1, atol=1e-9)
             assert ((out[scen]["precipitation_mm"] > 0) == wet1).all()
-            at = test["Visibility"] >= 20.0
-            assert ((out[scen]["Visibility"] < 20.0 - 1e-9)[at] == below1[at]).all() or scale == 0
+            at = test["visibility_km"] >= 16.0
+            assert ((out[scen]["visibility_km"] < 16.0 - 1e-9)[at] == below1[at]).all() or scale == 0
 
     def test_bounds(self):
         """Humidity 0..100, wind >= 0, solar 0 at night and <= training cap,
-        visibility <= the city's cap (Seoul 20 km, Washington 16 km) or the
-        training maximum (London; the hour's clean value if larger, with
+        visibility <= the city's cap (Washington 16 km) or the training
+        maximum (Seoul, London; the hour's clean value if larger, with
         nwp_mean_preserving_caps)."""
-        for city in CITY_MODULES:
+        for city in CITIES:
             proc = _processor(city)
             cfg = proc.config
             m = cfg.weather_degradation_mapping
             col = {t: c for c, t in m.items() if t != "precipitation"}
             cfg.degradation_scales = dict(SENSITIVITY_SCALES)
             df = _synthetic_city_data(cfg, "2016-11-01", 720 + 168)
-            if city == "seoul":
-                df[col["visibility"]] = np.minimum(df[col["visibility"]], 20.0)
-            if city == "washington":
+            if city == "washington_2024_2025":
                 df[col["visibility"]] = np.minimum(df[col["visibility"]], 16.0)
             train, test = df.iloc[:720], df.iloc[720:].reset_index(drop=True)
             for fold in range(5):
@@ -1028,7 +588,7 @@ class TestMeasuredNWPModel:
                 night = test[col["solar_radiation"]] <= 0
                 assert (X.loc[night, col["solar_radiation"]] == 0).all()
                 assert X[col["solar_radiation"]].max() <= proc.degradation_params["solar_cap"] + 1e-9
-                vmax = {"seoul": 20.0, "washington": 16.0}.get(
+                vmax = {"washington_2024_2025": 16.0}.get(
                     city, np.maximum(proc.degradation_params["visibility_max"], test[col["visibility"]]))
                 assert (X[col["visibility"]] <= vmax + 1e-9).all()
 
@@ -1036,30 +596,30 @@ class TestMeasuredNWPModel:
         """With intensity dependence disabled, over many test windows the
         simulated errors reproduce the overall (all intensities) rain calibration:
         precipitation miss rate and false-alarm ratio (of the time of year), visibility falling
-        below the Seoul cap, and the temperature error: average ~0 with the
-        lean removed (default), the measured Seoul lean (about -1 C or more)
-        with nwp_remove_bias=False; spread as in the replayed runs."""
+        below the Washington cap, and the temperature error: average ~0 with the
+        lean removed (default), the mean error of the candidate runs with
+        nwp_remove_bias=False; spread as in the replayed runs."""
         for remove_bias in (True, False):
-            proc = _processor("seoul", fresh=True, remove_bias=remove_bias)
+            proc = _processor("washington_2024_2025", fresh=True, remove_bias=remove_bias)
             cfg = proc.config
             cfg.nwp_rain_intensity_dependent = False
             cfg.nwp_rain_frequency_unbiased = False      # measured false-alarm ratio
             model = load_error_model(cfg.nwp_calibration_file)
             horizon, n_folds = 24, 300
-            t_err, leads_all, exp_var, exp_miss, exp_far = [], [], [], [], []
+            t_err, leads_all, exp_var, exp_mean, exp_miss, exp_far = [], [], [], [], [], []
             H = M = F = 0
             vis_below, vis_at = 0, 0
             for fold in range(n_folds):
                 start = pd.Timestamp("2018-01-01") + pd.Timedelta(hours=int(29 * fold))
                 df = _synthetic_city_data(cfg, start, 720 + horizon, seed=fold, rain_every=6)
-                df["Visibility"] = 20.0
+                df["visibility_km"] = 16.0
                 train, test = df.iloc[:720], df.iloc[720:].reset_index(drop=True)
                 proc.prepare_weather_data(train, "degraded", horizon=horizon, fold_idx=fold, split="train")
                 X = proc.prepare_weather_data(test, "degraded", horizon=horizon, fold_idx=fold, split="test")
                 info = proc.last_degradation_info
                 leads = np.arange(info["lead_first"], info["lead_last"] + 1)
                 assert info["lead_first"] == 1 and len(leads) == horizon
-                t_err.append((X["Temperature"] - test["Temperature"]).to_numpy())
+                t_err.append((X["temperature_c"] - test["temperature_c"]).to_numpy())
                 leads_all.append(leads)
                 fs = pd.Timestamp(info["forecast_start_utc"])
                 assert info["seasonal_rain"]
@@ -1067,10 +627,11 @@ class TestMeasuredNWPModel:
                 exp_miss.append(miss_r[leads].mean()); exp_far.append(far_r[leads].mean())
                 cand, _ = model.candidate_runs(info["start_hour_utc"], fs.dayofyear, leads, cfg.nwp_season_window_days)
                 exp_var.append(model.tqw_errors[cand][:, leads, 0].var(axis=0).mean())
+                exp_mean.append(model.tqw_errors[cand][:, leads, 0].mean())
                 ow = test["precipitation_mm"] > 0
                 fw = X["precipitation_mm"] > 0
                 H += int((ow & fw).sum()); M += int((ow & ~fw).sum()); F += int((~ow & fw).sum())
-                vis_below += int((X["Visibility"] < 20.0 - 1e-9).sum()); vis_at += len(X)
+                vis_below += int((X["visibility_km"] < 16.0 - 1e-9).sum()); vis_at += len(X)
             leads_all = np.concatenate(leads_all)
             assert M / (H + M) == pytest.approx(np.mean(exp_miss), abs=0.06)
             assert F / (H + F) == pytest.approx(np.mean(exp_far), abs=0.08)
@@ -1081,7 +642,7 @@ class TestMeasuredNWPModel:
                 # spread around the run-pool average, as in the replayed runs
                 assert e.std() == pytest.approx(np.sqrt(np.mean(exp_var)), rel=0.2)
             else:
-                assert e.mean() < -0.5
+                assert e.mean() == pytest.approx(np.mean(exp_mean), abs=0.25)
 
     def test_snow_depth_persistence_all_cities(self):
         """Every city has one total-precipitation column (mm)
@@ -1089,7 +650,7 @@ class TestMeasuredNWPModel:
         value of the last training hour in every test hour; it is not
         precipitation (not in the wet-hour share, the rain cap or the event
         draw); precipitation is never moved between columns, also below 2 °C."""
-        for city in CITY_MODULES:                                     # same names in every city
+        for city in CITIES:                                     # same names in every city
             pcol, scol = "precipitation_mm", "snow_depth_cm"
             cfg_full = _city_config(city)
             assert pcol in cfg_full.weather_covariates and scol in cfg_full.weather_covariates
@@ -1141,10 +702,10 @@ class TestMeasuredNWPModel:
         solar radiation inside their bounds. Hours at the visibility cap, at
         humidity 0 / 100 and calm wind, night hours, rain misses, false alarms
         and their amounts, temperature and snow depth stay bit-identical.
-        Degraded values stay within the caps (London visibility: the training
+        Degraded values stay within the caps (Seoul, London visibility: the training
         maximum or the hour's value). No effect with nwp_remove_bias=False."""
         changing = ("visibility", "precipitation", "humidity", "wind_speed", "solar_radiation")
-        for city, cap in (("seoul", 20.0), ("washington", 16.0), ("london", None)):
+        for city, cap in (("seoul_2024_2025", None), ("washington_2024_2025", 16.0), ("london_2024_2025", None)):
             for remove_bias in (True, False):
                 out = {}
                 for caps_on in (False, True):
@@ -1235,7 +796,7 @@ class TestMeasuredNWPModel:
         cap) is the expected amount of a missed hour from the training fold,
         q m_l a_l + (1-q) m_s a_s over q m_l + (1-q) m_s; the log SD stays the
         measured one. Only false-alarm amounts change."""
-        model = load_error_model(_city_config("seoul").nwp_calibration_file)
+        model = load_error_model(_city_config("seoul_2024_2025").nwp_calibration_file)
         miss = model.rain_miss_rates(196, seasonal=True, intensity_dependent=True)
         L, n = 24, 100_000
         q, a_l, a_s, cap = 0.6, 0.4, 3.0, 8.0
@@ -1259,7 +820,7 @@ class TestMeasuredNWPModel:
         # through the processor: only false-alarm amounts change
         out = {}
         for on in (False, True):
-            proc = _processor("seoul")
+            proc = _processor("seoul_2024_2025")
             proc.config.nwp_rain_amount_unbiased = on
             df = _synthetic_city_data(proc.config, "2018-07-01", 720 + 168)
             amounts = np.array([0.3, 0.6, 2.0, 4.0])[(df.index // 6) % 4]

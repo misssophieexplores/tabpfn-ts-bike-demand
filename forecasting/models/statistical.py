@@ -51,8 +51,8 @@ def trend_from_intercept(
 # Failed fits of the state-space models (ARIMA, SARIMAX): one fixed rule, applied to every window.
 # A window's fit has failed if fitting raises a numerical error (np.linalg.LinAlgError) or if its
 # forecast is not finite or exceeds FAILED_FIT_FACTOR times the largest absolute demand of the lookback
-# window (a diverged optimisation; seen in 5 of 1,456 ARIMA windows of Washington 2024-2025 at h = 6 and in 1 of
-# 52 windows at h = 168; results/paper/failed_fits.txt).
+# window (a diverged optimisation; seen in 4 of 2,054 ARIMA windows of Washington 2024-2025: 2 of 1,456 at h = 6,
+# 1 of 364 at h = 24 and 1 of 52 at h = 168; results/paper/failed_fits.txt).
 # A failed window gets the weekly Seasonal Naive forecast (lag 168), the benchmark of the MASE, as the
 # fallback model of benchmark libraries do (e.g. StatsForecast's fallback_model). Each fallback is printed
 # with the tag [FAILED FIT -> SEASONAL NAIVE]; count them in the log, or in the forecasts files
@@ -100,7 +100,7 @@ class SeasonalNaiveForecaster(BaseForecaster):
             Seasonal period (24 for daily pattern in hourly data)
         name : str
             Model name: "Seasonal_Naive" (lag 24) or "Seasonal_Naive_Weekly"
-            (lag 168, the v8 baseline)
+            (lag 168)
         """
         super().__init__(name, use_covariates=False)
         self.seasonal_period = seasonal_period
@@ -254,7 +254,7 @@ class SARIMAXForecaster(BaseForecaster):
 
         if X_train is not None:
             # Drop covariates that are constant in this training window (e.g. season
-            # within 30 days, holiday with no holiday): their effect cannot be estimated
+            # within one season, holiday with no holiday): their effect cannot be estimated
             # and a constant column duplicates the intercept. Same rule as tune_sarimax.py.
             self.exog_cols = [c for c in X_train.columns if X_train[c].nunique(dropna=False) > 1]
             if self.exog_cols:
@@ -284,7 +284,7 @@ class SARIMAXForecaster(BaseForecaster):
             return
 
         if not self.model_fit.mle_retvals['converged']:
-            warnings.warn(f"SARIMAX did not converge — results may be unreliable")
+            warnings.warn("SARIMAX did not converge — results may be unreliable")
 
         self._is_fitted = True
 
@@ -333,7 +333,7 @@ class SARIMAXForecaster(BaseForecaster):
 
 
 # ---------------------------------------------------------------------------
-# Covariate variants of SARIMAX (revision: every model with every covariate set)
+# Covariate variants of SARIMAX (every model with every covariate set)
 # ---------------------------------------------------------------------------
 class SARIMAXForecaster_NoWeather(SARIMAXForecaster):
     """SARIMAX without covariates (S1): the same seasonal ARIMA, no exogenous regressors.

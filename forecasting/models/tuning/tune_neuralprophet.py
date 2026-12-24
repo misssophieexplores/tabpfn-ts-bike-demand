@@ -6,7 +6,7 @@ Jointly tunes: learning_rate, n_lags
 The model is set up exactly as in evaluation (models/prophet_models.py):
   - n_forecasts = config.tune_horizon (direct multi-step forecast)
   - covariates as future regressors (add_future_regressor)
-  - daily and weekly seasonality on, yearly off (30-day training window)
+  - daily and weekly seasonality on, yearly off (91-day training window)
   - epochs=None (NeuralProphet picks the number of epochs)
   - neuralprophet.set_random_seed(42) before every model is created
 
@@ -18,12 +18,12 @@ slow; the evaluation period is the out-of-sample test).
 Covariate set, selected by --scenario:
     clean_only  : degradable covariates (keys of weather_degradation_mapping)
                   + holiday + season                    -> NeuralProphetForecaster
-    all_weather : all weather_covariates from config
+    weather_only: weather without holiday and season     -> NeuralProphetForecaster_WeatherOnly
     no_weather  : no covariates                          -> NeuralProphetForecaster_NoWeather
 
 Usage:
-    python forecasting/models/tuning/tune_neuralprophet.py --city seoul
-    python forecasting/models/tuning/tune_neuralprophet.py --city seoul --scenario no_weather
+    python forecasting/models/tuning/tune_neuralprophet.py --city seoul_2024_2025
+    python forecasting/models/tuning/tune_neuralprophet.py --city seoul_2024_2025 --scenario no_weather
 """
 
 import sys
@@ -45,9 +45,9 @@ from typing import Dict, List, Optional, Tuple
 import numpy as np
 import pandas as pd
 
-from cities import ALL_CITY_NAMES, CITY_NAMES
+from cities import CITY_NAMES
 from config import ForecastConfig
-from evaluation.cv import TimeSeriesCV, stat_horizon_tag, stat_tuning_folds
+from evaluation.cv import TimeSeriesCV, stat_tuning_folds
 from evaluation.metrics import MetricsCalculator
 from run_experiments import load_and_prepare_data
 from provenance import check_output_dir, save_params_json
@@ -90,8 +90,6 @@ def _silence_all_output():
 def select_covariates(config: ForecastConfig, df: pd.DataFrame, scenario: str) -> List[str]:
     if scenario == "no_weather":
         return []
-    if scenario == "all_weather":
-        return [c for c in config.weather_covariates if c in df.columns]
     if scenario == "weather_only":
         # weather without holiday and season (NeuralProphet_WeatherOnly)
         return [c for c in config.weather_degradation_mapping.keys() if c in df.columns]
@@ -409,10 +407,10 @@ def run_city(city: str, args) -> None:
 def main() -> None:
     parser = argparse.ArgumentParser(description="Tune NeuralProphet (random search)")
     parser.add_argument("--city", type=str,
-                        choices=ALL_CITY_NAMES, default=None,
+                        choices=CITY_NAMES, default=None,
                         help="City to tune (default: all cities)")
     parser.add_argument("--scenario", type=str,
-                        choices=["clean_only", "all_weather", "no_weather", "weather_only"],
+                        choices=["clean_only", "no_weather", "weather_only"],
                         default="clean_only",
                         help="Covariate set (default: clean_only)")
     parser.add_argument("--trials", type=int, default=20,

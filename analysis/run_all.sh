@@ -12,7 +12,7 @@
 #   results/paper/effort.csv, effort_rows.tex                 runtimes and tuning times
 #   results/paper/hyperparameters_*_rows.tex                          hyperparameter tables
 #   results/weather_validation/report.md, table_weather_validation_rows.tex, scale_factor_tqw.csv
-#                                                                          simulated vs real weather errors (Table B.3, 1.08)
+#                                                                          simulated vs real weather errors (1.08)
 #   results/data_numbers/report.md                                    numbers not from the runs (weather
 #                                                                          errors, outage, climate, demand)
 set -e
@@ -34,6 +34,6 @@ VIS=1; for f in data/*_2024_2025_BikeData.csv; do head -1 "$f" | grep -q visibil
 if [ "$VIS" = 1 ]; then
     echo "weather validation"; $PY forecasting/weather/nwp/compare_sim_vs_real.py && $PY forecasting/weather/nwp/scale_factor_real_vs_sim.py
 else
-    echo "weather validation skipped: the data files have no visibility_km (README, Data); reference copy in results/weather_validation/"
+    echo "weather validation skipped: the data files have no visibility_km (docs/USAGE.md, Data); reference copy in results/weather_validation/"
 fi
 echo "Done: $OUT/tables/report.md, $OUT/figures/figure_numbers.csv, results/paper/, results/data_numbers/report.md"

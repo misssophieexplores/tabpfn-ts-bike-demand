@@ -1,19 +1,18 @@
 """
-Runtime benchmark of the revision (slurm/run_experiments.sh timing).
+Runtime benchmark.
 
 The runtimes in the results files come from jobs on different nodes, with different numbers of CPUs
 and other jobs next to them, so they are not comparable between models. This script times every model
 on the SAME sample of forecast windows, one model after another, in one process on one node:
-  --device cpu: all models of the revision on CPU (CUDA hidden), the job's CPUs (OMP_NUM_THREADS)
+  --device cpu: all models on CPU (CUDA hidden), the job's CPUs (OMP_NUM_THREADS)
   --device gpu: TabPFN-TS (TabPFN-3.5) on the GPU
 Per (city, horizon): --folds windows spread evenly over the evaluation period, observed weather.
 Before the timed windows, each model forecasts one window that is not timed (warm-up: TabPFN loads its
 weights, XGBoost and torch start their thread pools). Measured: fit and predict time of each window
 (fold_runner.run_fold, the same code as the experiments). Output: one row per window, with the hardware.
 
-Run with the settings of the revision (the job sets them):
-    PROTOCOL=paper1r REPETITION=0 MODEL_SEED=42 RESULTS_VERSION=r1_rep0 \\
-        python forecasting/timing_benchmark.py --device cpu --out results/timing_r1_cpu.csv
+With the settings of the paper (defaults):
+    python forecasting/timing_benchmark.py --device cpu --out timing_cpu.csv
 """
 import argparse
 import os
@@ -21,11 +20,12 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+for _name, _value in dict(PROTOCOL="paper1r", STAT_PER_HORIZON="1", MODEL_SEED="42").items():
+    os.environ.setdefault(_name, _value)            # as main.py; before the models are imported
 
-CPU_MODELS = ["seasonal_naive", "arima", "sarimax", "prophet", "neuralprophet",
-              "xgboost", "xgboost_direct", "xgboost_perlead", "xgboost_ts_calfix", "tabpfn35t_calfix",
-              "xgboost_noweather", "xgboost_direct_noweather", "xgboost_perlead_noweather",
-              "xgboost_ts_calfix_noweather",
+CPU_MODELS = ["seasonal_naive_weekly", "arima", "sarimax", "prophet", "neuralprophet",
+              "xgboost_direct", "xgboost_ts_calfix", "tabpfn35t_calfix",
+              "xgboost_direct_noweather", "xgboost_ts_calfix_noweather",
               "neuralprophet_noweather", "tabpfn35t_calfix_noweather",
               "sarimax_noweather", "prophet_covariates"]   # SARIMAX_NC; Prophet with all covariates ("prophet" = Prophet_NC)
 # TabPFN-TS = TabPFN-3.5 (TabPFN35T_CalFix*, server in .tabpfn35_venv)
@@ -33,11 +33,11 @@ GPU_MODELS = ["tabpfn35t_calfix", "tabpfn35t_calfix_noweather"]
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="Runtime benchmark (revision)")
+    parser = argparse.ArgumentParser(description="Runtime benchmark")
     parser.add_argument("--device", choices=["cpu", "gpu"], required=True)
     parser.add_argument("--folds", type=int, default=10, help="timed windows per city and horizon")
-    parser.add_argument("--cities", nargs="+", default=None)
-    parser.add_argument("--models", nargs="+", default=None)
+    parser.add_argument("--cities", nargs="+", default=None, help="default: all three")
+    parser.add_argument("--models", nargs="+", default=None, help="default: the models of the paper")
     parser.add_argument("--out", required=True)
     args = parser.parse_args()
     if args.device == "cpu":

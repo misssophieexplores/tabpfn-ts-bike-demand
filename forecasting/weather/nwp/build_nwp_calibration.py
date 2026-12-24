@@ -12,6 +12,14 @@ Output: weather/nwp/calibration/<city>.npz  (+ <city>_summary.json, readable)
 Forecasts: ECMWF IFS HRES 9 km (Open-Meteo Single Runs API), 00/12 UTC runs,
 hourly values as served, lead 0..192 h.
 
+All statistics are estimated from all runs of the calibration period, for the
+2024-2025 data including runs issued after a test window. The restriction to
+runs valid by the forecast origin (temperature, humidity, wind speed) is
+applied later, per test window (nwp_error_model.py, past_runs_only).
+
+Runs: Seoul 14 Mar 2024 - 13 Nov 2026, London and Washington 14 Mar 2024 -
+16 Sep 2026.
+
 What is stored per city
 -----------------------
 1. tqw_errors [run, lead 0..192, 3]: the real forecast errors (forecast minus
@@ -21,21 +29,12 @@ What is stored per city
    persistence and the links between the three variables are those of the
    real forecasts. Gaps of up to 3 h in the reference are interpolated along
    the lead time; longer gaps stay NaN (such runs are not drawn).
-   Reference ("truth") = the source the city's training covariates come from:
-     seoul      : NOAA ISD station 47108 (= KMA ASOS 108, the station of the
-                  Seoul bike data), Mar 2024 - Aug 2025
-     london, washington : ERA5 / ERA5-Land (Open-Meteo archive era5_seamless),
-                  the source of their covariates (Open-Meteo archive)
+   Reference ("truth") = the source of the weather covariates: ERA5 /
+   ERA5-Land (Open-Meteo archive era5_seamless).
 2. Solar radiation (reference ERA5): per lead, the heteroscedastic error model
    error = obs * (b + s * z): b and s by weighted least squares over daylight
    hours, z standard normal with lag-1 correlation phi (AR(1)).
-3. Precipitation. Reference: Seoul = the station (Apr-Oct hourly; Nov-Mar KMA
-   3-hour totals split evenly over their three covered hours by load_isd(),
-   as in the bike data); London, Washington = ERA5, the source of their
-   covariates. Seoul Nov-Mar (Korean time): the forecast is split the same
-   way (sum of the run's three hourly values per KMA window / 3), and an
-   hour is wet if its 3-hour total is >= 0.1 mm, for station and forecast
-   alike. Otherwise wet = >= 0.1 mm/h. Per lead
+3. Precipitation (reference ERA5): wet = >= 0.1 mm/h. Per lead
    (pooled over +/-12 lead hours) miss rate and false-alarm ratio; for hits
    the mean and SD of log(forecast/observed). Miss rate is additionally
    stored for two observed-intensity classes: light < 1 mm/h and stronger
@@ -74,21 +73,16 @@ import analyze_nwp_errors as A  # noqa: E402
 MAX_LEAD = 192
 PERSIST_LEADS = (1, 89)
 WET_MM = 0.1 - 1e-9          # wet = >= 0.1 mm/h (data resolution 0.1 mm)
-WET_MM_SPLIT = 0.1 / 3 - 1e-9  # Seoul Nov-Mar split hours: 3-hour total >= 0.1 mm
 INTENSITY_SPLIT_MM = 1.0      # light < 1 mm/h; stronger >= 1 mm/h
 POOL = 12                    # +/- lead hours pooled for precipitation rates
 TQW = ["temperature_2m", "relative_humidity_2m", "wind_speed_10m"]
 REF_TQW = {c: r["nwp_reference"]["tqw"] for c, r in A._REGISTRY.items()}      # forecasting/cities.py
-# Precipitation reference: Seoul = the station (its bike data are this
-# station's rain), London/Washington = ERA5
 REF_PRECIP = {c: r["nwp_reference"]["precip"] for c, r in A._REGISTRY.items()}
 PRECIP_SEASON_DAYS = 30         # +/- days of year around each monthly centre
 PRECIP_MIN_EVENTS = 200         # wet (and forecast-wet) hours per pooled lead window
 PRECIP_MIN_HITS = 50            # hits per pooled lead window for the amount error
 SEASON_CENTRES = np.array([15, 46, 74, 105, 135, 166, 196, 227, 258, 288, 319, 349])
 # Visibility cap of each city's bike-data covariate (km); None = no cap.
-# Checked on the bike data: Seoul 2000 x 10 m = 20 km (26 % of
-# hours), Washington 16.0 km (80 % of hours), London no cap (max 65 km).
 VIS_CAP_DEFAULT = {c: r["visibility_cap_km"] for c, r in A._REGISTRY.items()}
 
 
@@ -251,23 +245,9 @@ def seasonal_intensity_miss(p):
     return arr, days_used, min_counts, class_shares
 
 
-def precipitation_wet_masks(p, city):
-    """Observed/forecast wet flags, the same rule for both.
-
-    Seoul hours whose KMA 3-hour window ends in Nov-Mar (Korean time): station
-    and forecast are split 3-hour totals (load_isd(),
-    analyze_nwp_errors.split_seoul_winter_forecast()); wet = 3-hour total
-    >= 0.1 mm, i.e. split value >= 0.1/3 mm/h (the station's split values are
-    multiples of 0.1/3, so this is every positive value). Elsewhere wet =
-    >= 0.1 mm/h (data resolution 0.1 mm).
-    """
-    winter = np.zeros(len(p), dtype=bool)
-    if city == "seoul":
-        winter = A.seoul_winter(p["valid"])
-    thr = np.where(winter, WET_MM_SPLIT, WET_MM)
-    ow = p.ob.to_numpy() > thr
-    fw = p.fc.to_numpy() > thr
-    return ow.astype(bool), fw.astype(bool)
+def precipitation_wet_masks(p):
+    """Observed/forecast wet flags: >= 0.1 mm/h (data resolution 0.1 mm)."""
+    return p.ob.to_numpy() > WET_MM, p.fc.to_numpy() > WET_MM
 
 
 def seasonal_precip(p):
@@ -354,12 +334,8 @@ def build_city(city, fc, refs, vis_cap):
     pref = refs[REF_PRECIP[city]]
     p = f[["init", "lead", "valid", "precipitation"]].rename(columns={"precipitation": "fc"})
     p["ob"] = pref["precipitation"].reindex(p["valid"]).values
-    if city == "seoul":
-        # station Nov-Mar values are split 3-hour totals: split the forecast
-        # over the same windows (like for like, as in the bike data)
-        p = A.split_seoul_winter_forecast(p)
     p = p.dropna(subset=["fc", "ob"])
-    p["ow"], p["fw"] = precipitation_wet_masks(p, city)
+    p["ow"], p["fw"] = precipitation_wet_masks(p)
     miss, far, pofd, hm, hs, n_year = precip_rates(p)
     hits = p[p.ow & p.fw].copy()
     hits["lr"] = np.log(hits.fc / hits.ob)
@@ -401,9 +377,7 @@ def build_city(city, fc, refs, vis_cap):
     out["precip_hit_phi"], n_hh = ar1_from_runs(lrm)
     summary["precipitation"] = dict(
         reference=A.OBS_NAMES[REF_PRECIP[city]].format(station=A.CITIES[city]["isd"]),
-        wet_threshold_mm=("Nov-Mar (KST): station and forecast split over KMA 3-hour "
-                          "windows, wet = 3-hour total >=0.1; otherwise >=0.1 per hour"
-                          if city == "seoul" else 0.1),
+        wet_threshold_mm=0.1,
         intensity_classes_mm=["wet and <1", ">=1"],
         intensity_min_pooled_counts_year_round=imiss_n,
         intensity_wet_share_year_round=[round(float(v), 3) for v in intensity_share],

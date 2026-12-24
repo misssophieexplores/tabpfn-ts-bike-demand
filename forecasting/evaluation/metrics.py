@@ -2,7 +2,6 @@
 Forecasting evaluation metrics.
 """
 import numpy as np
-import warnings
 from typing import Dict, Optional
 from pathlib import Path
 import pandas as pd
@@ -409,7 +408,7 @@ class MetricsCalculator:
             True = observed training value (MASE scaling, see mase()).
         seasonal_period : int
             Lag of the seasonal naive that scales MASE (the experiments pass
-            config.mase_seasonal_period: 168 = weekly since v8; 24 in v7).
+            config.mase_seasonal_period: 168 = weekly; 24 with PROTOCOL=paper1r).
             
         Returns:
         --------

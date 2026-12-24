@@ -8,7 +8,6 @@ download). Per city, the column with the bike type, if the files have one:
   London:     a column whose name contains "bike model" (TfL journey extracts); journeys counted once,
               only trips that start in 2024-2025
   Seoul:      a column whose name contains 자전거 (bike) and 구분/종류 (type); otherwise the columns are listed
-  Philadelphia: bike_type (Indego quarterly trip files), if the files are there
 Run from the repository root (minutes; reads all trip files):
     python data/provenance/recent/count_bike_types.py
 Writes data/provenance/recent/bike_types_report.txt (and prints it).
@@ -88,27 +87,9 @@ def seoul():
     return counts, note
 
 
-def philadelphia():
-    counts, files = pd.Series(dtype=float), 0
-    seen = set()
-    for path in sorted((RAW / "philadelphia").iterdir()):
-        srcs = []
-        if path.suffix.lower() == ".csv":
-            srcs = [path]
-        elif path.suffix.lower() == ".zip":
-            z = zipfile.ZipFile(path)
-            srcs = [z.open(m) for m in z.namelist() if m.lower().endswith(".csv") and not m.startswith("__MACOSX")]
-        for f in srcs:
-            d = pd.read_csv(f, usecols=lambda c: c.strip().lower() in ("trip_id", "bike_type"), dtype=str)
-            d.columns = [c.strip().lower() for c in d.columns]
-            d = d[~d.trip_id.isin(seen)]; seen.update(d.trip_id)
-            counts = counts.add(d.bike_type.str.strip().value_counts(), fill_value=0); files += 1
-    return counts, f"bike_type, {files} trip files"
-
-
 def main():
     lines = ["# Bike types in the trip records 2024-2025 (data/provenance/recent/count_bike_types.py)\n"]
-    for name, fn in [("Washington", washington), ("London", london), ("Seoul", seoul), ("Philadelphia", philadelphia)]:
+    for name, fn in [("Washington", washington), ("London", london), ("Seoul", seoul)]:
         try:
             counts, note = fn()
         except (FileNotFoundError, StopIteration, ValueError) as e:

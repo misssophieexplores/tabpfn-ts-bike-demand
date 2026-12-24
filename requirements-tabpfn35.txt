@@ -1,4 +1,4 @@
-# TabPFN-TS with TabPFN-3.5: a separate environment, built by slurm/setup_tabpfn3_env.sh 3.5;
+# TabPFN-TS with TabPFN-3.5: a separate environment, built by slurm/setup_tabpfn3_env.sh;
 # the versions of the paper's runs (GPU, CUDA 12.8). torch is installed from the index of TORCH_BACKEND.
 gluonts==0.17.0
 numpy==2.4.6

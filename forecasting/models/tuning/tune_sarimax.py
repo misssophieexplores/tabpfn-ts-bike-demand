@@ -10,11 +10,12 @@ Procedure (shared with tune_arima.py, see arima_search.py):
      and Prophet) and scored on the next tune_horizon hours; the lowest mean
      MAE among the candidates whose optimizer converged on every tune fold
      is selected (--allow-non-converged: lowest mean MAE
-     of all candidates, the rule before)
+     of all candidates)
 
 Covariates are the experiment's columns for --scenario (WeatherProcessor):
     clean_only  (default): degradable covariates + holiday + season
-    all_weather          : all weather_covariates
+    weather_only         : degradable covariates
+    no_weather           : none
 Covariates constant in a training window are dropped (same rule as
 SARIMAXForecaster).
 
@@ -23,10 +24,10 @@ Usage:
     python forecasting/models/tuning/tune_sarimax.py
 
     # Tune a specific city only:
-    python forecasting/models/tuning/tune_sarimax.py --city seoul
+    python forecasting/models/tuning/tune_sarimax.py --city seoul_2024_2025
 
     # Override scenario (default: clean_only):
-    python forecasting/models/tuning/tune_sarimax.py --scenario all_weather
+    python forecasting/models/tuning/tune_sarimax.py --scenario weather_only
 """
 import sys
 from pathlib import Path
@@ -35,12 +36,11 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2]))  # forecasting/
 sys.path.insert(0, str(Path(__file__).resolve().parent))      # models/tuning/
 
 import argparse
-import json
 from datetime import datetime
 
 import pandas as pd
 
-from cities import ALL_CITY_NAMES, CITY_NAMES
+from cities import CITY_NAMES
 from config import ForecastConfig
 from run_experiments import load_and_prepare_data
 from provenance import check_output_dir, save_params_json
@@ -138,9 +138,9 @@ def run_city(city: str, args) -> None:
 
 def main():
     parser = argparse.ArgumentParser(description='Tune SARIMAX order (auto_arima candidates, MAE selection)')
-    parser.add_argument('--city', type=str, choices=ALL_CITY_NAMES,
+    parser.add_argument('--city', type=str, choices=CITY_NAMES,
                         default=None, help='City to tune (default: all cities)')
-    parser.add_argument('--scenario', type=str, choices=['clean_only', 'all_weather', 'no_weather', 'weather_only'],
+    parser.add_argument('--scenario', type=str, choices=['clean_only', 'no_weather', 'weather_only'],
                         default='clean_only', help='Covariate set (default: clean_only)')
     parser.add_argument('--seasonal-period', type=int, default=24, help='Seasonal period (default: 24)')
     parser.add_argument('--search-folds', type=int, default=6,
@@ -148,7 +148,7 @@ def main():
                              'folds (default: 6); candidates are scored on all tune folds')
     parser.add_argument('--allow-non-converged', action='store_true',
                         help='Select the lowest mean MAE of all candidates, also ones whose '
-                             'optimizer did not converge on every tune fold (earlier rule)')
+                             'optimizer did not converge on every tune fold')
     parser.add_argument('--output-dir', type=str, default='results/tuning', help='Directory to save results')
     args = parser.parse_args()
     # A read-only output folder must stop the job now, not after hours of tuning

@@ -19,11 +19,11 @@ much the number varies by chance with one seed. With the default settings
 (nwp_mean_preserving_caps, nwp_rain_amount_unbiased) the expected changes
 are 0 / x1, except humidity at exactly 100 % and calm wind (at their bounds)
 and visibility at its cap; a number within its (+/-) of 0 / x1 is
-consistent with no bias (paper, Appendix B).
+consistent with no bias.
 
 Run from the folder that contains data/ (as the experiments). Seed: SEED=42 (default).
 """
-import sys, time, importlib
+import sys, time
 import os
 from pathlib import Path
 # forecasting/ folder (this file: forecasting/weather/nwp/)
@@ -44,7 +44,7 @@ for city in CITY_NAMES:
         df[col] = df[col] * f
     cfg.weather_covariates = [c for c in cfg.weather_covariates if c in df.columns and c not in (cfg.holiday_col, cfg.season_col)]
     cfg.holiday_col = cfg.season_col = None
-    import os; cfg.degradation_seed = int(os.environ.get("SEED", "42"))
+    cfg.degradation_seed = int(os.environ.get("SEED", "42"))
     proc = WeatherProcessor(cfg)
     model = load_error_model(cfg.nwp_calibration_file)
     cv = TimeSeriesCV(cfg)

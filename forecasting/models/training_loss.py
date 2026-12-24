@@ -1,13 +1,11 @@
 """
 Training loss of the learned models, set with the environment variable TRAIN_LOSS.
 
-  TRAIN_LOSS=mae (revision this study, set by slurm/tune.sh and slurm/run_experiments.sh): every XGBoost model
-      (recursive, direct, XGBoost-TS) trains with absolute error (objective reg:absoluteerror) and stops
+  TRAIN_LOSS=mae (default, the paper): every XGBoost model trains with absolute error (objective reg:absoluteerror) and stops
       early on the MAE of the early-stopping rows; NeuralProphet trains with the MAE loss. The point
       forecast is then the median, like TabPFN-TS's (its median output), which is what MASE and MAE reward.
-  unset / TRAIN_LOSS=default: squared error for XGBoost (early stopping on RMSE) and NeuralProphet's own
-      default loss, as in the original submission and in another study.
-LightGBM searches its objective in tuning (tune_lightgbm.OBJECTIVES) and is not affected.
+  TRAIN_LOSS=default: squared error for XGBoost (early stopping on RMSE) and NeuralProphet's own
+      default loss.
 Prophet, ARIMA and SARIMAX have a Gaussian likelihood and no choice of loss.
 """
 import os
@@ -16,7 +14,7 @@ _XGB = {"mae": ("reg:absoluteerror", "mae"), "default": ("reg:squarederror", "rm
 
 
 def train_loss() -> str:
-    v = (os.environ.get("TRAIN_LOSS") or "default").strip().lower()
+    v = (os.environ.get("TRAIN_LOSS") or "mae").strip().lower()
     if v not in _XGB:
         raise ValueError(f"TRAIN_LOSS must be 'mae' or 'default', not {v!r}")
     return v
@@ -33,5 +31,5 @@ def xgb_loss_params() -> dict:
 
 
 def neuralprophet_loss_kwargs() -> dict:
-    """Extra NeuralProphet() arguments: {'loss_func': 'MAE'} with TRAIN_LOSS=mae, else none (its default)."""
+    """Extra NeuralProphet() arguments: {'loss_func': 'MAE'} with TRAIN_LOSS=mae; none with TRAIN_LOSS=default."""
     return {"loss_func": "MAE"} if train_loss() == "mae" else {}

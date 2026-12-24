@@ -11,7 +11,7 @@
     "time series",
     "weather forecast uncertainty"
   ],
-  "description": "Code, data and results of the paper 'A Pretrained Foundation Model for Weather-Aware Bike-Sharing Demand Forecasting and Operational Decision Support'. Hourly bike-sharing demand in Seoul, London and Washington, 2024-2025, evaluation year 2025; TabPFN-TS against XGBoost, XGBoost-TS, SARIMAX, Prophet, NeuralProphet, ARIMA and a seasonal naive forecast, with all covariates, weather only and no covariates, under observed weather and simulated weather forecast errors.",
+  "description": "Code, data and results of the paper.",
   "creators": [
     {
       "name": "Dächer, Mayte Christina",
@@ -22,8 +22,7 @@
       "affiliation": "Universidade Nova de Lisboa"
     }
   ],
-  "version": "2.0.0",
-  "notes": "Data sources and their terms: Seoul Public Bike trip records (Seoul Open Data Plaza, Korea Open Government Licence type 1); Transport for London cycle hire data (TfL open data terms); Capital Bikeshare trip data (Capital Bikeshare data licence agreement); weather from Open-Meteo (data CC BY 4.0; the free Open-Meteo API is for non-commercial use; ERA5/ERA5-Land; ECMWF IFS forecasts); Copernicus attribution: Contains modified Copernicus Climate Change Service information [2026]. Neither the European Commission nor ECMWF is responsible for any use that may be made of the Copernicus information or data it contains. NOAA ISD station reports; public holidays from the Python package holidays (MIT). Visibility from Visual Crossing is not included (its terms do not allow redistribution). The TabPFN-3.5 and TabPFN-2.5 model weights (Prior Labs) are not included; they are downloaded by the tabpfn package under the Prior Labs licence (non-commercial use only, not MIT). Earlier versions of this record (v1.x, data 2011-2018) belong to the first submission of the paper.",
+  "version": "2.1.0",
   "related_identifiers": [
     {
       "relation": "isSupplementTo",

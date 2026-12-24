@@ -1,5 +1,5 @@
 """
-Paper figures of this study in the style of the submitted manuscript :
+Paper figures of this study:
 Okabe & Ito colour-blind-safe colours fixed per model family; solid = with covariates, dash-dot with half-filled
 markers = weather only (_WO), dashed with hollow markers = without covariates (_NC), dotted grey = SNaive; heatmaps of the pairwise skill
 score and win rate (fev-bench) with 95 % CIs, grey cells = CI contains 0 (skill) or 50 (win rate).
@@ -21,7 +21,7 @@ Writes to --out (PDF and PNG):
   fig_mase_by_scenario          MAIN FIGURE (RQ1-RQ3): all models in all scenarios (S1, S6, S5, S4, S3 | S2), full
                                     width; TabPFN-TS and both XGBoost versions bold, the other baselines thinner, SNaive
                                     dotted, ARIMA (S1 only) as an arrow with its value; y-axis broken if values lie far above
-  fig_gain_and_lead             APPENDIX (replaces the two figures below in the paper): (a) gain from the covariates,
+  fig_gain_and_lead             APPENDIX: (a) gain from the covariates,
                                     (b) lead of TabPFN-TS over XGBoost in the same setting; positive = better, 95 % CI
   fig_vs_xgboost                TabPFN-TS against XGBoost and XGBoost-TS in S1-S6: change in MASE, 95 % CI
   fig_weather_errors            gain from the covariates (change in MASE against the same model without
@@ -59,7 +59,7 @@ NS_FACE, NS_TEXT, GRID_C = "#ededed", "#6b6b6b", "#e5e5e5"
 OKABE_ITO = {"blue": "#0072B2", "vermillion": "#D55E00", "bluish green": "#009E73",
              "reddish purple": "#CC79A7", "orange": "#E69F00", "sky blue": "#56B4E9"}
 NEUTRAL = "#555555"
-# family -> colour and marker (as in the submitted manuscript; XGBoost-TS takes the colour TimesFM had)
+# family -> colour and marker
 # the two XGBoost versions share one hue (dark and light vermillion), so they read as one model family
 COLOR = {"TabPFN-TS": OKABE_ITO["blue"], "XGBoost (direct)": OKABE_ITO["vermillion"],
          "XGBoost-TS": "#F0A27A", "NeuralProphet": OKABE_ITO["reddish purple"],
@@ -71,7 +71,7 @@ MARKER = {"TabPFN-TS": "o", "XGBoost (direct)": "s", "XGBoost-TS": "D", "NeuralP
 NAME = {"TabPFN-TS": "TabPFN-TS", "XGBoost (direct)": "XGBoost", "XGBoost-TS": "XGBoost-TS",   # names of the paper
         "NeuralProphet": "NeuralProphet", "SARIMAX": "SARIMAX", "ARIMA": "ARIMA", "Prophet": "Prophet",
         "SNaive": SNAIVE}
-# models of the main figures: (family, scenario); observed weather, as in the submitted manuscript
+# models of the main figures: (family, scenario); observed weather, as in the figures
 MAIN_SET = [(f, s) for f in ("TabPFN-TS", "XGBoost (direct)", "XGBoost-TS", "NeuralProphet", "SARIMAX", "Prophet")
             for s in ("S3", "S2", "S1")] + [("ARIMA", "S1"), ("SNaive", "S1")]
 TWINNED = {"TabPFN-TS", "XGBoost (direct)", "XGBoost-TS", "NeuralProphet", "SARIMAX", "Prophet"}   # families with an _NC variant
@@ -147,12 +147,13 @@ def pairwise(ws, W, items):
 def pair_heatmap(value, lo, hi, null, vmin, vmax, fmt_v, fmt_ci, order, out, name, tick=None, rotate=True):
     """Only the pairs in which the row ranks above the column (the opposite pair follows from it)."""
     tick = tick or (lambda k: k)
-    big = len(order) > 14            # 18-20 models: smaller cells and fonts, so that the figure fits on a page
+    big = len(order) > 14            # 18 models: drawn at the text width of the paper (no scaling), CI on two lines
     mid = 8 <= len(order) <= 14      # 12 models (the pairwise figures): cells as wide as the page allows
-    ci_fs = 6.3 if len(order) <= 7 else 4.4 if big else 6.0
-    v_fs, t_fs = (6.6, 6.8) if big else (9, 8.5) if mid else (8.5, 8)
+    ci_fs = 6.3 if len(order) <= 7 else 5.1 if big else 6.0
+    v_fs, t_fs = (5.8, 6.2) if big else (9, 8.5) if mid else (8.5, 8)
     rows, cols = order[:-1], order[1:]
-    fig, ax = plt.subplots(figsize=(PAGE_W, (0.42 if big else 0.44 if mid else 0.56) * len(rows) + 0.9))
+    size = (5.4, 6.4) if big else (PAGE_W, (0.44 if mid else 0.56) * len(rows) + 0.9)
+    fig, ax = plt.subplots(figsize=size)
     norm = TwoSlopeNorm(vcenter=null, vmin=vmin, vmax=vmax)
     cmap = plt.get_cmap("PRGn")
     for i, r in enumerate(rows):
@@ -165,11 +166,15 @@ def pair_heatmap(value, lo, hi, null, vmin, vmax, fmt_v, fmt_ci, order, out, nam
             ax.add_patch(plt.Rectangle((j, i), 1, 1, facecolor=face, edgecolor="white", linewidth=1.5))
             lum = 0.299 * face[0] + 0.587 * face[1] + 0.114 * face[2] if sig else 1
             tc = "white" if lum < 0.45 else ("#222222" if sig else NS_TEXT)
-            ax.text(j + 0.5, i + (0.34 if mid else 0.36), MINUS(fmt_v(v)), ha="center", va="center", fontsize=v_fs, fontweight="bold", color=tc)
-            ax.text(j + 0.5, i + (0.74 if mid else 0.72), MINUS(fmt_ci(l, h)), ha="center", va="center", fontsize=ci_fs, color=tc)
+            ax.text(j + 0.5, i + (0.34 if mid else 0.21 if big else 0.36), MINUS(fmt_v(v)), ha="center", va="center", fontsize=v_fs, fontweight="bold", color=tc)
+            ci = MINUS(fmt_ci(l, h))
+            for y, part in zip((0.52, 0.79), ci.replace(", ", ",\n").split("\n")) if big else [(0.74 if mid else 0.72, ci)]:
+                ax.text(j + 0.5, i + y, part, ha="center", va="center", fontsize=ci_fs, color=tc)
     ax.set_xlim(0, len(cols)); ax.set_ylim(len(rows), 0)
     ax.set_xticks(np.arange(len(cols)) + 0.5); ax.set_yticks(np.arange(len(rows)) + 0.5)
-    if rotate:
+    if rotate and big:
+        ax.set_xticklabels([tick(c) for c in cols], rotation=90, ha="center", va="bottom", fontsize=t_fs)
+    elif rotate:
         ax.set_xticklabels([tick(c) for c in cols], rotation=40, ha="left", rotation_mode="anchor", fontsize=t_fs)
     else:
         ax.set_xticklabels([tick(c) for c in cols], fontsize=t_fs)
@@ -347,7 +352,7 @@ def fig_weather_settings_lines(tm, out, fams=("TabPFN-TS", "XGBoost (direct)", "
             v = task_values(tm, fam, s)
             if len(v):
                 xs.append(i); ys.append(gm(v))
-                rows.append(dict(figure=name.replace("fig_", "").replace("_y25", ""), model=NAME[fam], scenario=s, MASE=ys[-1],
+                rows.append(dict(figure=name.replace("fig_", ""), model=NAME[fam], scenario=s, MASE=ys[-1],
                                  n_tasks=len(v)))
         if not xs:
             continue
@@ -368,7 +373,7 @@ def fig_weather_settings_lines(tm, out, fams=("TabPFN-TS", "XGBoost (direct)", "
         ax.text(len(sets) - 1 + 0.12, yl, txt, color=c, fontsize=7.5, fontweight="bold", va="center", ha="left")
     # SNaive uses no covariates: one dotted line at its value across all settings, labelled at the right end
     ax.plot([0, len(sets) - 1], [sn, sn], color=NEUTRAL, linestyle=":", linewidth=1.6, zorder=1)
-    rows.append(dict(figure=name.replace("fig_", "").replace("_y25", ""), model=SNAIVE, scenario="S1", MASE=sn,
+    rows.append(dict(figure=name.replace("fig_", ""), model=SNAIVE, scenario="S1", MASE=sn,
                      n_tasks=len(task_values(tm, "SNaive", "S1"))))
     ax.set_xticks(range(len(sets))); ax.set_xticklabels([t for _, t in sets], fontsize=7.5)
     ax.set_xlim(-0.75, len(sets) - 1 + 0.9)
@@ -396,7 +401,7 @@ def fig_mase_by_scenario(tm, out, size=(PAGE_W, 4.6), name="fig_mase_by_scenario
     sets = [("S1", "no\ncovariates"), ("S6", "forecast\nerrors ×2"), ("S5", "forecast\nerrors ×1.5"),
             ("S4", "forecast\nerrors ×1"), ("S3", "observed\nweather"), ("S2", "observed\nweather")]
     SEP = 4.5   # between S3 and S2
-    tag = name.replace("fig_", "").replace("_y25", "")
+    tag = name.replace("fig_", "")
     sn = gm(task_values(tm, "SNaive", "S1"))
     arima = task_values(tm, "ARIMA", "S1")
     series, rows = [], []
@@ -606,7 +611,7 @@ def fig_gain_and_lead(gain, vs, out, name="fig_gain_and_lead"):
                 full = int(h.loc[s, "n_tasks"]) == 12
                 ax.errorbar([v], [ypos[s] + dy], xerr=[[v - lo], [hi - v]], fmt=MARKER[g], color=COLOR[g], ms=4.5,
                             capsize=2, lw=1.1, mfc=COLOR[g] if full else "white", mec=COLOR[g])
-                rows.append(dict(figure=name.replace("fig_", "").replace("_y25", ""), panel=key, model=NAME[g],
+                rows.append(dict(figure=name.replace("fig_", ""), panel=key, model=NAME[g],
                                  scenario=s, value_pct=v, ci_low=lo, ci_high=hi, n_tasks=int(h.loc[s, "n_tasks"])))
         ax.axvline(0, color=NEUTRAL, lw=0.8)
         ax.axhline(ypos["S2"] - 0.75, color=GRID_C, lw=0.8)
@@ -701,9 +706,9 @@ def make_figures(d, out, boot, block):
     seeds = d.groupby(["model", "weather_scenario"]).rep.nunique()
     print(f"Seeds per model and scenario: min {seeds.min()}, max {seeds.max()}")
     # dataset figure (raw data only, figure_datasets.py), so that one run makes every figure of the paper
-    import shutil, subprocess
+    import subprocess
     here = Path(__file__).resolve().parent
-    subprocess.run([sys.executable, str(here / "figure_datasets.py"), "--y25", "--out", str(out / "fig_datasets.pdf")],
+    subprocess.run([sys.executable, str(here / "figure_datasets.py"), "--out", str(out / "fig_datasets.pdf")],
                    check=True, stdout=subprocess.DEVNULL)
     print(f"Written to {out}/")
 

@@ -1,5 +1,5 @@
 """
-Figures and a summary table of this study (revision) from the results that exist so far.
+Figures and a summary table of this study from the results that exist so far.
 Works with partial results: every panel uses what is there and states how many of the 12 tasks
 (3 cities x 4 horizons) and which repetitions (seeds) it uses.
 
@@ -14,7 +14,7 @@ same files, same outage rule, same bootstrap) and writes to results/paper_figure
                          the covariates is left when the weather has forecast errors
   summary.csv / summary.md   geometric mean of the task MASE per model and scenario, tasks and seeds used,
                          and the numbers behind the two CI figures
-Run from the repository root (laptop; about a minute):
+Run from the repository root (about a minute):
   python analysis/model_variants.py              B = 10,000 resamples
   python analysis/model_variants.py --boot 1000  quick look
 MASE is scaled by the weekly seasonal naive (weekly_scale.py), whose forecast is the naive baseline.

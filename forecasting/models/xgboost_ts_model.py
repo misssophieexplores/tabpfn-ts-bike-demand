@@ -1,21 +1,18 @@
 """
-XGBoost on the TabPFN-TS feature table ("XGBoost_TS").
-forecasting/models/xgboost_ts_model.py
+XGBoost on the TabPFN-TS feature table ("XGBoost_TS_CalFix", XGBoost-TS in the paper).
 
-The same table that TabPFN, TabPFN-3 and Kumo get (models/ts_features.py: running
-index, calendar features, automatically detected seasonality, plus every covariate
-column in the weather variant; NO lagged demand), fitted with XGBoost. One
-direct fit on the 720 training hours, one prediction of all forecast hours (no
-recursion). Hyperparameters tuned per city with tune_xgboost_ts.py (same
-procedure as tune_xgboost.py, without n_lags).
+The same table that TabPFN-TS gets (models/ts_features.py: running index, calendar
+features with the corrected encoding of models/calendar_fix.py, automatically detected
+seasonality, plus every covariate column of the variant; NO lagged demand), fitted with
+XGBoost. One direct fit on the training hours, one prediction of all forecast hours (no
+recursion). Hyperparameters tuned per city and horizon with tune_xgboost_ts.py.
 
-Purpose: separates the effect of pretraining (foundation model vs XGBoost on the
-SAME table) from the effect of the feature engineering (XGBoost_TS vs the existing
-XGBoost with lagged demand + calendar features).
+Purpose: separates the effect of pretraining (TabPFN-TS vs XGBoost on the SAME table) from the
+effect of the feature engineering (XGBoost_TS vs XGBoost_Direct with lagged demand).
 
-  XGBoostTSForecaster             -> "XGBoost_TS"            (with weather covariates)
-  XGBoostTSForecaster_NoWeather   -> "XGBoost_TS_NoWeather"  (temporal features only)
-  XGBoostTSForecaster_HolSeason   -> "XGBoost_TS_HolSeason"  (+ holiday and season, no weather)
+  XGBoostTSForecaster_CalFix              -> "XGBoost_TS_CalFix"              (all covariates)
+  XGBoostTSForecaster_CalFix_NoWeather    -> "XGBoost_TS_CalFix_NoWeather"    (temporal features only)
+  XGBoostTSForecaster_CalFix_WeatherOnly  -> "XGBoost_TS_CalFix_WeatherOnly"  (+ weather, no holiday or season)
 
 needs_datetime = True: run_experiments attaches a real DatetimeIndex to X_train/X_test.
 The whole fit happens in predict() (the feature table needs the forecast timestamps);
@@ -27,20 +24,16 @@ import numpy as np
 import pandas as pd
 import xgboost as xgb
 
-from models.training_loss import xgb_loss_params, train_loss
-from models.base import BaseForecaster, HOLSEASON_NAME_SUFFIX, WEATHERONLY_NAME_SUFFIX
+from models.training_loss import xgb_loss_params
+from models.base import BaseForecaster, WEATHERONLY_NAME_SUFFIX
 from models.ts_features import context_df, featurize, future_df
 
 
-class XGBoostTSForecaster(BaseForecaster):
+class XGBoostTSForecaster_CalFix(BaseForecaster):
 
     needs_datetime = True
     _with_covariates = True
-    _calfix = False          # True: corrected calendar features (models/calendar_fix.py)
-    _name = "XGBoost_TS"
-    # None: library default (4096 h, never reached with 720 h); set to NO_CONTEXT_LIMIT by
-    # run_experiments.build_models for the expanding training window
-    max_context_length = None
+    _name = "XGBoost_TS_CalFix"
 
     def __init__(self, **xgb_params):
         super().__init__(self._name, use_covariates=self._with_covariates)
@@ -76,8 +69,7 @@ class XGBoostTSForecaster(BaseForecaster):
         train_X, train_y, test_X = featurize(
             context_df(self._y, self._X, self._with_covariates),
             future_df(X_future, horizon, self._with_covariates),
-            **({"calfix": True} if self._calfix else {}),   # unchanged call without it
-            **({"max_context_length": self.max_context_length} if self.max_context_length else {}),
+            calfix=True,
         )
         if len(train_X) != len(self._y):
             raise RuntimeError(f"{self.name}: feature table has {len(train_X)} rows, "
@@ -92,7 +84,7 @@ class XGBoostTSForecaster(BaseForecaster):
         return y_pred
 
     def _fit_regressor(self, train_X: pd.DataFrame, train_y: np.ndarray):
-        """Fitted regressor (LightGBMTSForecaster overrides it)."""
+        """Fitted regressor."""
         model = xgb.XGBRegressor(**self.xgb_params)
         model.fit(train_X, train_y)
         return model
@@ -105,41 +97,15 @@ class XGBoostTSForecaster(BaseForecaster):
         self._y = self._X = self.model = self.feature_names = None
 
 
-class XGBoostTSForecaster_NoWeather(XGBoostTSForecaster):
+class XGBoostTSForecaster_CalFix_NoWeather(XGBoostTSForecaster_CalFix):
     """Temporal features only (no weather, holiday or season); degraded scenarios are skipped."""
 
     _with_covariates = False
-    _name = "XGBoost_TS_NoWeather"
-
-
-class XGBoostTSForecaster_HolSeason(XGBoostTSForecaster):
-    """Temporal features + holiday + season, no weather (not part of this paper); tuned with
-    tune_xgboost_ts.py --scenario holiday_season. The pipeline passes only the two
-    columns (holiday_season_only); degraded scenarios are skipped."""
-
-    holiday_season_only = True
-    _name = "XGBoost_TS" + HOLSEASON_NAME_SUFFIX
-
-
-# Corrected calendar features (models/calendar_fix.py); same tuned parameters as the
-# models above (params files xgboost_ts_best_params_*), new names
-class XGBoostTSForecaster_CalFix(XGBoostTSForecaster):
-    _calfix = True
-    _name = "XGBoost_TS_CalFix"
-
-
-class XGBoostTSForecaster_CalFix_NoWeather(XGBoostTSForecaster_NoWeather):
-    _calfix = True
     _name = "XGBoost_TS_CalFix_NoWeather"
 
 
-class XGBoostTSForecaster_CalFix_HolSeason(XGBoostTSForecaster_HolSeason):
-    _calfix = True
-    _name = "XGBoost_TS_CalFix" + HOLSEASON_NAME_SUFFIX
-
-
 class XGBoostTSForecaster_CalFix_WeatherOnly(XGBoostTSForecaster_CalFix):
-    """Temporal features + weather, without holiday and season (revision); tuned with
-    tune_xgboost_ts.py --calfix --scenario weather_only; degraded like XGBoost_TS_CalFix."""
+    """Temporal features + weather, without holiday and season; degraded like XGBoost_TS_CalFix."""
+
     weather_only = True
     _name = "XGBoost_TS_CalFix" + WEATHERONLY_NAME_SUFFIX

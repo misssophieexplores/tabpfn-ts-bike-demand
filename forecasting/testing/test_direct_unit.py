@@ -1,7 +1,6 @@
 """
-Unit tests of the direct multi-step XGBoost / LightGBM (v8, models/direct_models.py,
-tune_direct.py): the (origin, lead) table uses only lags known at the origin and the
-covariates of the target hour, the forecast is one prediction of all hours, the
+Unit tests of the direct multi-step XGBoost (models/direct_models.py, tune_direct.py): the
+(origin, lead) table uses only lags known at the origin and the covariates of the target hour, the forecast is one prediction of all hours, the
 early-stopping split has no target in both parts, and tuning = experiment.
 Synthetic data; run_experiments is replaced by a stand-in (no torch needed).
 
@@ -17,14 +16,36 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))  # forecasting/
 
-pytest.importorskip("lightgbm")
 pytest.importorskip("xgboost")
 
-from config_seoul import get_config                                        # noqa: E402
+from synthetic_city import get_config                                        # noqa: E402
 from evaluation.cv import TimeSeriesCV                                     # noqa: E402
 from models.base import uses_weather                                       # noqa: E402
 import models.direct_models as dm                                          # noqa: E402
-from test_lightgbm_unit import COVS, make_df                               # noqa: E402
+
+COVS = ["temperature_c", "humidity_percent", "wind_speed_ms", "dew_point_c",
+        "solar_radiation_wm2", "precipitation_mm", "snow_depth_cm", "visibility_km"]
+
+
+def make_df(n=8760, seed=0):
+    """Seoul-like data with a daily and a weekly pattern"""
+    rng = np.random.default_rng(seed)
+    ts = pd.date_range("2024-12-01", periods=n, freq="h")
+    df = pd.DataFrame({
+        "timestamp": ts,
+        "cnt": (500 + 400 * np.sin(2 * np.pi * ts.hour.values / 24)
+                              + 150 * (ts.dayofweek.values >= 5) + rng.normal(0, 50, n)).clip(0),
+        "Functioning Day": "Yes",
+        "holiday": (rng.random(n) < 0.03).astype(int),
+        "season": (ts.month.values % 12) // 3,
+    })
+    for c in COVS:
+        df[c] = rng.normal(size=n)
+    df["solar_radiation_wm2"] = df["solar_radiation_wm2"].abs()
+    df["precipitation_mm"] = df["precipitation_mm"].clip(0)
+    df["snow_depth_cm"] = df["snow_depth_cm"].clip(0)
+    return df
+
 
 SMALL = {"n_estimators": 30, "learning_rate": 0.1, "n_jobs": 1}
 
@@ -54,14 +75,13 @@ def test_predict_table_uses_origin_lags_for_all_leads():
         dm.direct_predict_table(y, Xf, n_lags=3, horizon=5)                  # too few future rows
 
 
-@pytest.mark.parametrize("cls", [dm.XGBoostDirectForecaster, dm.LightGBMDirectForecaster])
-def test_direct_forecast_and_names(cls):
+def test_direct_forecast_and_names():
     rng = np.random.default_rng(0)
     n, h = 720, 48
     t = np.arange(n + h)
     y = 100 + 50 * np.sin(2 * np.pi * t / 24) + rng.normal(0, 2, n + h)
     X = pd.DataFrame({"hour": t % 24})
-    m = cls(n_lags=24, **SMALL)
+    m = dm.XGBoostDirectForecaster(n_lags=24, **SMALL)
     m.fit(y[:n], X.iloc[:n])
     pred = m.predict(h, X.iloc[n:])
     assert pred.shape == (h,) and np.all(np.isfinite(pred))
@@ -73,14 +93,11 @@ def test_direct_forecast_and_names(cls):
 
 def test_variant_names_and_flags():
     names = [c().name for c in (dm.XGBoostDirectForecaster, dm.XGBoostDirectForecaster_NoWeather,
-                                dm.XGBoostDirectForecaster_HolSeason, dm.LightGBMDirectForecaster,
-                                dm.LightGBMDirectForecaster_NoWeather, dm.LightGBMDirectForecaster_HolSeason)]
-    assert names == ["XGBoost_Direct", "XGBoost_Direct_NoWeather", "XGBoost_Direct_HolSeason",
-                     "LightGBM_Direct", "LightGBM_Direct_NoWeather", "LightGBM_Direct_HolSeason"]
+                                dm.XGBoostDirectForecaster_WeatherOnly)]
+    assert names == ["XGBoost_Direct", "XGBoost_Direct_NoWeather", "XGBoost_Direct_WeatherOnly"]
     assert not uses_weather(dm.XGBoostDirectForecaster_NoWeather())
-    hs = dm.LightGBMDirectForecaster_HolSeason()
-    assert hs.use_covariates and hs.holiday_season_only and not uses_weather(hs)
-    assert dm.LightGBMDirectForecaster(num_leaves=7).params["num_leaves"] == 7
+    wo = dm.XGBoostDirectForecaster_WeatherOnly()
+    assert wo.weather_only and uses_weather(wo)
     assert dm.XGBoostDirectForecaster(max_depth=3).params["max_depth"] == 3
 
 
@@ -90,7 +107,7 @@ def tuning(monkeypatch):
     rx = types.ModuleType("run_experiments")
     rx.load_and_prepare_data = lambda config: (None, None)
     monkeypatch.setitem(sys.modules, "run_experiments", rx)
-    for name in ("models.tuning.tune_xgboost", "models.tuning.tune_lightgbm", "models.tuning.tune_direct"):
+    for name in ("models.tuning.xgb_tuning_common", "models.tuning.tune_direct"):
         monkeypatch.delitem(sys.modules, name, raising=False)
     import models.tuning.tune_direct as td
     return td
@@ -108,19 +125,17 @@ def test_early_stopping_split_has_no_shared_targets(tuning, monkeypatch):
     monkeypatch.setattr(td, "direct_training_table", spy)
     y = 100 + 10 * np.sin(np.arange(720) * 2 * np.pi / 24)
     X = pd.DataFrame({"hour": np.arange(720) % 24})
-    for lib, params in [("xgboost", {**SMALL, "n_estimators": 500, "early_stopping_rounds": 10}),
-                        ("lightgbm", dm.lgb_params({**SMALL, "n_estimators": 500}))]:
-        model, best = td.fit_early_stopping(lib, params, y, X, n_lags=24, horizon=24)
-        assert 1 <= best <= 500
+    params = {**SMALL, "n_estimators": 500, "early_stopping_rounds": 10}
+    _, best = td.fit_early_stopping(params, y, X, n_lags=24, horizon=24)
+    assert 1 <= best <= 500
     _, _, origins, targets = seen["table"]
     split = 720 - max(td.MIN_EVAL_SIZE, int(720 * td.EVAL_FRAC))
     fit_targets, es_targets = set(targets[targets < split]), set(targets[origins >= split])
     assert fit_targets and es_targets and not fit_targets & es_targets
 
 
-@pytest.mark.parametrize("library", ["xgboost", "lightgbm"])
-@pytest.mark.parametrize("scenario", ["clean_only", "no_weather", "holiday_season"])
-def test_direct_tuning_equals_experiment(tuning, library, scenario):
+@pytest.mark.parametrize("scenario", ["clean_only", "no_weather", "weather_only"])
+def test_direct_tuning_equals_experiment(tuning, scenario):
     td = tuning
     from fold_runner import prepare_fold_inputs
     from weather.weather_processor import WeatherProcessor
@@ -129,16 +144,15 @@ def test_direct_tuning_equals_experiment(tuning, library, scenario):
     cfg_tune = get_config()
     cfg_tune.weather_covariates = td.select_covariates(cfg_tune, df, scenario)
     cv = TimeSeriesCV(cfg_tune)
-    train_df, test_df = cv.split(df[df["Date"] <= cv.get_cutoff_date(df)], 24)[-1]
-    params = dict(SMALL) if library == "xgboost" else dm.lgb_params(SMALL)
+    train_df, test_df = cv.split(df[df["timestamp"] <= cv.get_cutoff_date(df)], 24)[-1]
+    params = dict(SMALL)
     fold = td.fold_inputs(train_df, test_df, cfg_tune)
-    mae_tune, _, _ = td.evaluate_params_on_fold(fold, library, params, 24, use_early_stopping=False)
+    mae_tune, _, _ = td.evaluate_params_on_fold(fold, params, 24, use_early_stopping=False)
 
     cfg_exp = get_config()
-    cfg_exp.weather_covariates = COVS + ["Holiday", "Seasons"]          # as after load_and_prepare_data
-    prefix = "XGBoost" if library == "xgboost" else "LightGBM"
-    suffix = {"clean_only": "", "no_weather": "_NoWeather", "holiday_season": "_HolSeason"}[scenario]
-    cls = getattr(dm, f"{prefix}DirectForecaster{suffix}")
+    cfg_exp.weather_covariates = COVS + ["holiday", "season"]          # as after load_and_prepare_data
+    suffix = {"clean_only": "", "no_weather": "_NoWeather", "weather_only": "_WeatherOnly"}[scenario]
+    cls = getattr(dm, f"XGBoostDirectForecaster{suffix}")
     model = cls(n_lags=24, **params)
     y_train, X_train, y_test, X_test = prepare_fold_inputs(
         cfg_exp, model, WeatherProcessor(cfg_exp), train_df, test_df, "clean_only", 24, 0)
@@ -148,34 +162,23 @@ def test_direct_tuning_equals_experiment(tuning, library, scenario):
     assert np.mean(np.abs(pred - y_test)) == pytest.approx(mae_tune, abs=1e-9)
 
 
-@pytest.mark.parametrize("library", ["xgboost", "lightgbm"])
-@pytest.mark.parametrize("refit_every", [0, 168])
-def test_trial_is_scored_with_a_refit_on_the_whole_window(tuning, library, refit_every):
-    """Methods review R1: early stopping only gives the number of trees; the forecast that scores the trial
+def test_trial_is_scored_with_a_refit_on_the_whole_window(tuning):
+    """Early stopping only gives the number of trees; the forecast that scores the trial
     comes from a refit on all rows of the training window = the experiment's model with that number."""
     td = tuning
     df = make_df()
     cfg = get_config()
     cfg.weather_covariates = td.select_covariates(cfg, df, "no_weather")
     cv = TimeSeriesCV(cfg)
-    train_df, test_df = cv.split(df[df["Date"] <= cv.get_cutoff_date(df)], 24)[-1]
+    train_df, test_df = cv.split(df[df["timestamp"] <= cv.get_cutoff_date(df)], 24)[-1]
     fold = td.fold_inputs(train_df, test_df, cfg)
-    if library == "xgboost":
-        params = {**SMALL, "n_estimators": 500, "learning_rate": 0.3, "early_stopping_rounds": 10}
-        fixed = lambda n: {**SMALL, "learning_rate": 0.3, "n_estimators": n}            # noqa: E731
-    else:
-        params = dm.lgb_params({**SMALL, "n_estimators": 500, "learning_rate": 0.3})
-        fixed = lambda n: {**params, "n_estimators": n}                                 # noqa: E731
-    if refit_every:      # expanding window: float32 matrix, refit every 168 h
-        res, iters = td.evaluate_folds_refit_every([fold], library, params, 24, refit_every, True)
-        res_fixed, _ = td.evaluate_folds_refit_every([fold], library, fixed(iters[0]), 24, refit_every, False)
-        mae, mae_fixed, best = res[0][0], res_fixed[0][0], iters[0]
-    else:
-        mae, _, best = td.evaluate_params_on_fold(fold, library, params, 24, use_early_stopping=True)
-        mae_fixed, _, _ = td.evaluate_params_on_fold(fold, library, fixed(best), 24, use_early_stopping=False)
+    params = {**SMALL, "n_estimators": 500, "learning_rate": 0.3, "early_stopping_rounds": 10}
+    fixed = lambda n: {**SMALL, "learning_rate": 0.3, "n_estimators": n}                # noqa: E731
+    mae, _, best = td.evaluate_params_on_fold(fold, params, 24, use_early_stopping=True)
+    mae_fixed, _, _ = td.evaluate_params_on_fold(fold, fixed(best), 24, use_early_stopping=False)
     assert 1 <= best < 500
     assert mae == pytest.approx(mae_fixed, abs=1e-9)
     # the early-stopped model itself (no refit) gives another forecast
-    stale, _ = td.fit_early_stopping(library, params, fold["y_train"], fold["X_train"], 24, 24)
+    stale, _ = td.fit_early_stopping(params, fold["y_train"], fold["X_train"], 24, 24)
     stale_pred = np.asarray(stale.predict(td.direct_predict_table(fold["y_train"], fold["X_test"], 24, 24)), dtype=float)
     assert abs(np.mean(np.abs(stale_pred - fold["y_test"])) - mae) > 1e-6

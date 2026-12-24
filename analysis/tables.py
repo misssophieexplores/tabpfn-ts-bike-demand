@@ -1,5 +1,5 @@
 """
-Numbers of the results section and the detailed-results appendix of the revision ,
+Numbers of the results section and the detailed-results appendix ,
 from the fold results, with the data, MASE scale (weekly seasonal naive), outage rule and bootstrap of
 load_results.py and the model families and scenarios (S1-S6) of model_variants.py.
 
@@ -18,7 +18,7 @@ Writes to results/tables/:
 TabPFN-TS = TabPFN-3.5 (load_results.TABPFN_TS); the 'Version' rows compare it with TabPFN-2.5.
 Model-version check with TabPFN-2.5 as TabPFN-TS (own directory):
   TABPFN_TS=2.5 python analysis/tables.py --out results/tables_tabpfn25
-Run from the repository root (laptop; a few minutes):
+Run from the repository root (a few minutes):
   python analysis/tables.py              B = 10,000 resamples (final numbers)
   python analysis/tables.py --boot 1000  quick look
 Negative % = lower MASE than the comparator (or than without covariates); positive loss = higher MASE with

@@ -1,4 +1,4 @@
-"""Computational effort of this study (Table effort): forecasting and tuning times.
+"""Computational effort of the models: forecasting and tuning times.
 
 Inputs (all in results/paper/, committed):
   timing/timing_cpu.csv, timing/timing_gpu.csv   runtime measurement (forecasting/timing_benchmark.py,
@@ -15,7 +15,7 @@ search in its log. A model gets a tuning time only if every search of every city
 start line; otherwise n/a (tuned partly on another computer).
 
     python analysis/effort.py                 # table rows -> results/paper/effort.*
-    python analysis/effort.py extract-starts <grep output of the server> <grep output of the laptop>
+    python analysis/effort.py extract-starts <grep output of the server> <grep output of the second machine>
 
 The grep outputs for extract-starts come from (run in the repository on each machine):
     grep -rHaE '\\| CPUs [0-9]+ \\||^20[0-9-]{8} [0-9:]{8} tuning ' logs/
@@ -29,8 +29,7 @@ import pandas as pd
 
 ROOT = Path(__file__).resolve().parent.parent
 DIR = ROOT / "results" / "paper"
-# tuning files: results/paper/tuning (working repository) or results/tuning (publication copy)
-TUNING = DIR / "tuning" if (DIR / "tuning").is_dir() else DIR.parent / "tuning"
+TUNING = DIR.parent / "tuning"
 CITIES = ("seoul", "london", "washington")
 HORIZONS = (6, 24, 48, 168)
 
@@ -64,23 +63,23 @@ def extract_starts(args):
     for path in args:
         for line in open(path, errors="replace"):
             line = line.rstrip("\n")
-            # machine: lines with the server's name (DAH2) ran on the server, also when copied to the laptop;
-            # the 15-Dec variants ran on a second machine if their log is under logs/laptop_cov*
+            # machine: lines with the server's name (DAH2) ran on the server;
+            # the covariate variants ran on a second machine if their log is under logs/laptop_cov*
             machine = "server" if " DAH2 | " in line or line.split(":", 1)[0].count("DAH2") else (
                 "laptop" if line.startswith("logs/laptop") else "server")
-            # slurm/tune_task.sh (XGBoost, XGBoost-TS)
+            # XGBoost, XGBoost-TS
             m = re.search(r"DAH2 \| CPUs (\d+) \| (xgboost_direct|xgboost_ts_calfix) (\w+) (\d+) h (\w+?)(?:_2024_2025) \|.*\| "
                           r"(\S+ \S+)$", line)
             if m:
                 c, k, sc, h, city, t = m.groups()
                 rows.append((k, sc, city, int(h), t, machine, int(c))); continue
-            # slurm/stat_tune_task.sh (ARIMA, SARIMAX, Prophet, NeuralProphet)
+            # ARIMA, SARIMAX, Prophet, NeuralProphet
             m = re.search(r"DAH2 \| CPUs (\d+) \| (arima|sarimax|prophet|neuralprophet|neuralprophet_noweather) (\w+?)_2024_2025"
                           r"(?: h=(\d+))? \| TRAIN_HOURS=2184.*\| (\S+ \S+)$", line)
             if m:
                 c, k, city, h, t = m.groups()
                 rows.append((k, "-", city, int(h or 24), t, machine, int(c))); continue
-            # slurm/tune_one.sh (covariate variants of 15 Dec); its task runs with 4 CPUs (server) or 2 (laptop)
+            # covariate variants; the task runs with 4 CPUs (server) or 2 (second machine)
             m = re.search(r":(\S+ \S+) tuning (\w+) (\w+?)_2024_2025 h=(\d+) \|", line)
             if m:
                 t, k, city, h = m.groups()

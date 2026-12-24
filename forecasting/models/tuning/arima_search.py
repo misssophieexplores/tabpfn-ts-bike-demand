@@ -29,7 +29,7 @@ import numpy as np
 import pandas as pd
 
 from config import ForecastConfig
-from evaluation.cv import TimeSeriesCV, stat_horizon_tag, stat_tuning_folds
+from evaluation.cv import TimeSeriesCV, stat_tuning_folds
 from evaluation.metrics import MetricsCalculator
 from models.base import WEATHERONLY_SCENARIO
 from models.statistical import (ARIMAForecaster, SARIMAXForecaster, SARIMAXForecaster_NoWeather,
@@ -116,7 +116,6 @@ def search_orders(
     from pmdarima import auto_arima
 
     cv = TimeSeriesCV(config)
-    calc = MetricsCalculator()
     weather_proc = WeatherProcessor(config)
     h = config.tune_horizon
     fday = config.functioning_day_col

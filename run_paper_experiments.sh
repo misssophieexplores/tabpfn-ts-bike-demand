@@ -1,6 +1,6 @@
 #!/bin/bash
 # All forecasting runs of the paper, one after another, on one machine (no SLURM needed).
-# Run from the repository root, after the setup of README.md (both environments):
+# Run from the repository root, after the setup in docs/USAGE.md (both environments):
 #
 #   bash run_paper_experiments.sh              everything (several weeks on one machine)
 #   bash run_paper_experiments.sh statistical  one group only: tabpfn_ts | gradient_boosting | statistical |
@@ -11,12 +11,12 @@
 #   gradient_boosting  XGBoost and XGBoost-TS
 #   statistical        seasonal naive, ARIMA, SARIMAX, Prophet
 #   neural             NeuralProphet
-#   appendix           TabPFN-2.5 (Table E.10) and TabPFN-3.5 with the released calendar encoding (Table E.9)
+#   appendix           TabPFN-2.5 and TabPFN-3.5 with the released calendar encoding
 # Every model runs with the settings tuned at each horizon (results/tuning; the tuning is not repeated, see
-# README.md, "Tuning"). Results go to results/detailed_results_master_<group>_2184h_rep<r>.csv, the files the
+# docs/USAGE.md, "Tuning"). Results go to results/detailed_results_master_<group>_2184h_rep<r>.csv, the files the
 # analysis reads.
 # A finished (model, city, horizon, scenario) is skipped when the script is started again.
-# The paper's own runs were split between a SLURM cluster and a second machine (slurm/, README.md); the
+# The paper's own runs were made in batches on a SLURM cluster (SNaive: on a second machine; docs/PROVENANCE.md); the
 # settings below are the same.
 # Weather-only variants (_WO) use observed weather only (S2). Deterministic models (no random seed:
 # ARIMA, SARIMAX, Prophet, SNaive) run in repetition 0 only, except where simulated forecast errors are used.
@@ -103,9 +103,9 @@ if [ "$GROUP" = all ] || [ "$GROUP" = neural ]; then
     done
 fi
 
-# TabPFN-2.5 (first environment, tabpfn 6.4.1; Table E.10): all covariates and weather only with observed
+# TabPFN-2.5 (first environment, tabpfn 6.4.1): all covariates and weather only with observed
 # weather and errors x1, x1.5, x2; no covariates; also with the calendar encoding as released (TABPFN_TS=2.5
-# analysis). TabPFN-3.5 with the calendar encoding as released (second environment; Table E.9): repetition 0,
+# analysis). TabPFN-3.5 with the calendar encoding as released (second environment): repetition 0,
 # observed weather and errors x1.
 if [ "$GROUP" = all ] || [ "$GROUP" = appendix ]; then
     for r in 0 1 2; do

@@ -8,8 +8,8 @@ statistical_2184h_rep0 ARIMA               london_2024_2025     clean_only    6 
                                                                               24           364           0              0
                                                                               48           182           0              0
                                                                               168           52           0              0
-                                           washington_2024_2025 clean_only    6           1456           0              5
-                                                                              24           364           0              0
+                                           washington_2024_2025 clean_only    6           1456           0              2
+                                                                              24           364           0              1
                                                                               48           182           0              0
                                                                               168           52           0              1
                        SARIMAX             london_2024_2025     clean_only    6           1456           0              0
@@ -41,6 +41,7 @@ statistical_2184h_rep0 ARIMA               london_2024_2025     clean_only    6 
                                                                               48           182           0              0
                                                                               168           52           0              0
                                                                 degraded_x200 6           1456           0              0
+                                                                              24           364           0              0
                                                                               48           182           0              0
                                                                               168           52           0              0
                                            washington_2024_2025 clean_only    6           1456           0              0
@@ -96,12 +97,15 @@ statistical_2184h_rep1 SARIMAX             london_2024_2025     degraded      6 
                                                                               48           182           0              0
                                                                               168           52           0              0
                                            seoul_2024_2025      degraded      6           1456           0              0
+                                                                              24           364           0              0
                                                                               48           182           0              0
                                                                               168           52           0              0
                                                                 degraded_x150 6           1456           0              0
+                                                                              24           364           0              0
                                                                               48           182           0              0
                                                                               168           52           0              0
                                                                 degraded_x200 6           1456           0              0
+                                                                              24           364           0              0
                                                                               48           182           0              0
                                                                               168           52           0              0
                                            washington_2024_2025 degraded      6           1456           0              0
@@ -129,12 +133,15 @@ statistical_2184h_rep2 SARIMAX             london_2024_2025     degraded      6 
                                                                               48           182           0              0
                                                                               168           52           0              0
                                            seoul_2024_2025      degraded      6           1456           0              0
+                                                                              24           364           0              0
                                                                               48           182           0              0
                                                                               168           52           0              0
                                                                 degraded_x150 6           1456           0              0
+                                                                              24           364           0              0
                                                                               48           182           0              0
                                                                               168           52           0              0
                                                                 degraded_x200 6           1456           0              0
+                                                                              24           364           0              0
                                                                               48           182           0              0
                                                                               168           52           0              0
                                            washington_2024_2025 degraded      6           1456           0              0
@@ -150,13 +157,11 @@ statistical_2184h_rep2 SARIMAX             london_2024_2025     degraded      6 
                                                                               48           182           0              0
                                                                               168           52           0              0
 
-Total: 77558 windows, would fail 0, fallback used 6
+Total: 80106 windows, would fail 0, fallback used 4
 
 Windows:
                version model                 city   scenario  horizon  fold        status max |forecast|     limit
-statistical_2184h_rep0 ARIMA washington_2024_2025 clean_only        6   450 fallback used           2690  3.18e+04
-statistical_2184h_rep0 ARIMA washington_2024_2025 clean_only        6   517 fallback used            964  3.18e+04
-statistical_2184h_rep0 ARIMA washington_2024_2025 clean_only        6   657 fallback used           1372  3.18e+04
-statistical_2184h_rep0 ARIMA washington_2024_2025 clean_only        6  1139 fallback used           2193 2.827e+04
-statistical_2184h_rep0 ARIMA washington_2024_2025 clean_only        6  1171 fallback used           1995 2.827e+04
+statistical_2184h_rep0 ARIMA washington_2024_2025 clean_only        6   668 fallback used            187  3.18e+04
+statistical_2184h_rep0 ARIMA washington_2024_2025 clean_only        6   734 fallback used           2081  3.18e+04
+statistical_2184h_rep0 ARIMA washington_2024_2025 clean_only       24   167 fallback used           2780  3.18e+04
 statistical_2184h_rep0 ARIMA washington_2024_2025 clean_only      168    35 fallback used           2677 2.894e+04

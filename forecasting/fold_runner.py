@@ -3,15 +3,14 @@ One CV fold of one experiment: model inputs, fit, predict, metrics and hourly
 forecasts. Used by run_experiments.ForecastingExperiment.run_single_experiment.
 
 Folds are independent: each fold refits the model from scratch on its own
-training window (720 h, or all history with config.train_window = 'expanding';
-exception: the direct lag models with config.refit_every_h, see direct_models.py), and the weather degradation of a fold is seeded by
+training window (config.history_hours), and the weather degradation of a fold is seeded by
 (horizon, fold, city) only. So a fold gives the same result whether the folds
 run one after another or in parallel. Models with parallel_folds = True
 (SARIMAX) run their folds in parallel worker processes, one math thread per
 worker (run_folds()); all other models run them one after another, as before.
 
 Only light modules are imported here, so a worker process starts quickly and
-needs little memory (no torch, TabPFN, TimesFM or W&B).
+needs little memory (no torch, TabPFN or W&B).
 """
 import hashlib
 import os
@@ -42,8 +41,7 @@ def prepare_fold_inputs(
     (y_train, X_train, y_test, X_test).
     - covariates from WeatherProcessor (train: clean; test: degraded in the
       degraded scenarios, see config.degradation_scales)
-    - holiday_season_only models (the _HolSeason variants): holiday + season
-      only, never degraded
+    - weather_only models (the _WeatherOnly variants): without holiday and season
     - calendar features appended for use_time_features models (XGBoost)
     - real DatetimeIndex for needs_datetime models (Prophet, NeuralProphet, TabPFN);
       an empty frame with that index if the model has no covariates
@@ -54,13 +52,7 @@ def prepare_fold_inputs(
 
     X_train = None
     X_test = None
-    if model.use_covariates and getattr(model, "holiday_season_only", False):
-        # Holiday + season variants (not part of this paper): no weather; holiday and season are
-        # known in advance, so they are the same in every scenario
-        cols = weather_proc.get_holiday_season_columns()
-        X_train = train_df[cols].copy()
-        X_test = test_df[cols].copy()
-    elif model.use_covariates:
+    if model.use_covariates:
         X_train = weather_proc.prepare_weather_data(
             train_df, weather_scenario, horizon, fold_idx, split="train"
         )
@@ -71,7 +63,7 @@ def prepare_fold_inputs(
         weather_proc.last_test_hash = hashlib.sha1(np.ascontiguousarray(
             np.round(X_test.to_numpy(dtype=float), 6))).hexdigest()[:16]
         if getattr(model, "weather_only", False):
-            # Weather-only variants (revision): drop holiday and season AFTER the
+            # Weather-only variants: drop holiday and season AFTER the
             # degradation and the fingerprint, so the weather is identical to the full variant's
             drop = weather_proc.get_holiday_season_columns()
             X_train = X_train.drop(columns=drop)
@@ -97,10 +89,6 @@ def run_fold(config, model, weather_proc, train_df, test_df, weather_scenario,
     forecasts DataFrame); raises on any error.
     """
     metrics_calc = MetricsCalculator()
-    # Foundation models in an expanding run: only the last context_h hours (0/None = all)
-    ctx = getattr(model, "context_h", None)
-    if ctx:
-        train_df = train_df.iloc[-int(ctx):]
     # Not timed (see Runtime).
     y_train, X_train, y_test, X_test = prepare_fold_inputs(
         config, model, weather_proc, train_df, test_df,
@@ -130,10 +118,8 @@ def run_fold(config, model, weather_proc, train_df, test_df, weather_scenario,
     # (Functioning Day == 'No') are excluded from scoring, in the
     # test window and in the MASE scaling of the training window.
     fday = config.functioning_day_col
-    # MASE scale: the last n_train_samples hours before the origin, also with an
-    # expanding training window (config.train_window), so that the scale is the
-    # same as in the rolling runs (rolling: the whole training window).
-    n_scale = getattr(config, "scale_hours", config.n_train_samples)
+    # MASE scale: the last scale_hours hours before the origin (the paper: the whole training window)
+    n_scale = config.scale_hours
     test_observed = metrics_calc.observed_mask(test_df, fday)
     train_observed = np.asarray(metrics_calc.observed_mask(train_df, fday))[-n_scale:]
     metrics = metrics_calc.calculate_all(
@@ -150,15 +136,10 @@ def run_fold(config, model, weather_proc, train_df, test_df, weather_scenario,
     metrics['model'] = model.name
     metrics['horizon'] = horizon
     metrics['weather_scenario'] = weather_scenario
-    if getattr(config, "log_run_info", False):
-        # Only in expanding runs (own results files): the columns of the rolling
-        # results files stay unchanged.
-        metrics['train_window'] = config.train_window
+    if config.log_run_info:
+        metrics['train_window'] = 'rolling'
         metrics['train_hours'] = len(train_df)
-        metrics['n_refits_cumulative'] = getattr(model, "n_refits", None)   # direct lag models
         metrics['test_weather_hash'] = getattr(weather_proc, "last_test_hash", None)
-        #: what the run really used
-        metrics['fm_context_h'] = int(getattr(model, "context_h", None) or 0) if hasattr(model, "context_h") else None
         metrics['model_seed'] = os.environ.get("MODEL_SEED") or None
         metrics['only_horizons'] = os.environ.get("ONLY_HORIZONS") or None
     metrics['model_uses_covariates'] = model.use_covariates

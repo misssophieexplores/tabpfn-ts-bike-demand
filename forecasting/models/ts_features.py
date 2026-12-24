@@ -1,7 +1,7 @@
 """
 The TabPFN-TS feature table (Hoo et al.), built with the tabpfn-time-series code
-itself. Shared by the models that treat the time series as a table: Kumo
-(kumo_model.py) and XGBoost_TS (xgboost_ts_model.py, tune_xgboost_ts.py).
+itself. Shared by TabPFN-TS (tabpfn3_model.py) and
+XGBoost_TS (xgboost_ts_model.py, tune_xgboost_ts.py).
 
 Features = running index, calendar features and automatically detected seasonality
 (the default feature generators of TabPFNTSPipeline), plus every covariate column
@@ -15,12 +15,9 @@ import pandas as pd
 
 ITEM = "series_1"          # same item id as the TabPFN wrappers
 MAX_CONTEXT_LENGTH = 4096  # TabPFNTSPipeline default (never reached: context = 2,184 h)
-# Expanding training window (config.train_window): no cut, the whole history is used
-NO_CONTEXT_LIMIT = 10**9
 
 
-def featurize(context_df: pd.DataFrame, future_df: pd.DataFrame, calfix: bool = False,
-              max_context_length: int = MAX_CONTEXT_LENGTH):
+def featurize(context_df: pd.DataFrame, future_df: pd.DataFrame, calfix: bool = False):
     """
     (train_X, train_y, test_X) exactly as TabPFNTSPipeline.predict() hands them
     to TabPFN (tabpfn-time-series 1.0.9): the same preprocessing functions and
@@ -39,7 +36,7 @@ def featurize(context_df: pd.DataFrame, future_df: pd.DataFrame, calfix: bool = 
     context_tsdf = TimeSeriesDataFrame.from_data_frame(context_df)
     future_tsdf = TimeSeriesDataFrame.from_data_frame(future_df)
 
-    context_tsdf = _preprocess_context(context_tsdf, max_context_length)
+    context_tsdf = _preprocess_context(context_tsdf, MAX_CONTEXT_LENGTH)
     future_tsdf = _preprocess_future(future_tsdf)
     context_tsdf, future_tsdf = _preprocess_covariates(context_tsdf, future_tsdf)
     if calfix:

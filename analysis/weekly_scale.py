@@ -15,7 +15,7 @@ import sys
 from functools import lru_cache
 from pathlib import Path
 
-# the settings of the y25 runs that determine the folds and the scale window
+# the settings of the runs that determine the folds and the scale window
 for k, v in dict(TRAIN_HOURS="2184", N_FOLDS="52", TUNE_FOLDS="91", SCALE_ON_HISTORY="1",
                  RESULTS_VERSION="paper_2184h_scale").items():
     os.environ.setdefault(k, v)

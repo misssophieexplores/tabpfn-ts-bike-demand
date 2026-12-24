@@ -2,12 +2,27 @@
 Measured NWP forecast-error model (per city).
 
 Degrades observed weather covariates with forecast errors measured for each
-city from real ECMWF IFS HRES 9 km forecasts (1,828 runs, Mar 2024 - Sep 2026,
-Open-Meteo Single Runs API). The calibration files are built by
-weather/nwp/build_nwp_calibration.py; see the paper, Section 3.3 and Appendix B.
+city from real ECMWF IFS HRES 9 km forecasts (Open-Meteo Single Runs API;
+London and Washington: 1,828 runs, 14 Mar 2024 - 16 Sep 2026; Seoul 2024-2025:
+1,949 runs, 14 Mar 2024 - 13 Nov 2026). The calibration files are built by
+weather/nwp/build_nwp_calibration.py.
 
 Default setting (fresh_forecast=True, remove_bias=True): an operator with an
 up-to-date, locally corrected weather forecast.
+
+Which forecasts are used (paper: past_runs_only=True, config_recent.py)
+----------------------------------------------------------------------
+- Restricted by valid time: the replayed errors of temperature, humidity and
+  wind speed and their bias. Only runs whose last required lead time was valid
+  by the issue time are candidates. The publication delay of the reference
+  data is not modelled.
+- Retrospective: the error statistics of solar radiation, precipitation and
+  visibility. They are estimated from all runs of the calibration period,
+  including runs issued after the test window.
+- Snow depth: value at the issue time, no forecast errors.
+
+Reference of the errors: ERA5/ERA5-Land in every city; station reports for
+visibility.
 
 How one test window is degraded
 -------------------------------
@@ -32,7 +47,7 @@ How one test window is degraded
    remove_bias=True (default): the average error of all candidate runs
    (same start hour and season) at each lead time is subtracted first, i.e.
    the systematic lean that a locally corrected forecast would not have
-   (e.g. Seoul -1.5 C against the city-centre station) is removed:
+   is removed:
    X' = X + e(run, lead) - mean_runs e(lead).
    Humidity is clipped to 0-100, wind at 0. remove_bias and
    mean_preserving_caps=True (config default): a shift d per hour is added
@@ -68,21 +83,18 @@ How one test window is degraded
    error. seasonal_rain=True (default): miss rate, false-alarm ratio
    and hit amount error are those of the time of year (12 monthly bins,
    interpolated linearly by the day of year of the forecast start); False:
-   year-round values. Reference: Seoul = the station, London and Washington =
-   ERA5 (see build_nwp_calibration.py). Seoul November-March: station 3-hour
-   totals and the forecast are both split evenly over the three hours before
-   they are compared, as the bike data are split. rain_intensity_dependent=
-   False: one miss-rate curve for all intensities.
+   year-round values. rain_intensity_dependent=False: one miss-rate curve for
+   all intensities.
 5. Visibility: lognormal error in log space, persistent (AR(1));
    mean-preserving if remove_bias. For a city whose covariate is capped
-   (Seoul 20 km, Washington 16 km), an hour at the cap stays at the cap unless
+   (Washington 16 km), an hour at the cap stays at the cap unless
    the forecast falls below it, which happens with the measured probability.
-   Hours below the cap are cut at the cap; London (no cap) at the training
+   Hours below the cap are cut at the cap; Seoul and London (no cap) at the training
    fold's maximum. remove_bias and mean_preserving_caps=True (config
    default): the mean of the log error is set per hour so that the value
    after the cut keeps the clean value on average (capped_mean_log; cap c =
-   the city cap, London max(training maximum, the hour's value), and the
-   London cut is never below the hour's value). Hours at the cap are not
+   the city cap, without a cap max(training maximum, the hour's value), and
+   that cut is never below the hour's value). Hours at the cap are not
    affected. mean_preserving_caps=False: mean-preserving before the cut (log
    mean -sigma^2/2), so the cut lowers the average.
 6. Snow depth: persistence, i.e. the value of the last
@@ -96,17 +108,13 @@ measured, except: rain_frequency_unbiased=True (config default since 2 Oct
 2026): false alarms are set so that the forecast is wet as often as the
 observations in expectation. With intensity-dependent misses, the false-alarm
 probability uses the clean training fold's light/strong precipitation mix to
-balance the combined expected misses. Against the Seoul station the raw
-forecast is wet about 2.1 times as often as observed (24 h); against ERA5
-(London, Washington) about 0.8-0.9 times. rain_amount_unbiased=True (config
+balance the combined expected misses. rain_amount_unbiased=True (config
 default, only with rain_frequency_unbiased): false alarms
 also add as much precipitation as misses remove, in expectation. A false
 alarm's amount keeps the measured log SD, rescaled so that its mean after
 the cap is the expected amount of a missed hour at that lead time, from the
 training fold: (q m_l a_l + (1-q) m_s a_s) / (q m_l + (1-q) m_s), q = light
 share, m = miss rates, a = mean amounts of light / stronger wet hours.
-Without it, Seoul's false alarms (measured: about 0.7 mm) are much smaller
-than its missed amounts.
 
 mean_preserving_caps changes only the values inside caps and bounds
 (visibility below the cap, hit amounts, humidity, wind, solar radiation);
@@ -373,8 +381,8 @@ class NWPErrorModel:
         """Runs starting at `start_hour` (UTC), start day of year within
         +/- season_days of `dayofyear` (any year) and complete errors at
         `leads`. The window is widened (x2) until a run is found.
-        known_by (UTC Timestamp or None): only runs whose errors at `leads`
-        were all known by then (run start + largest lead <= known_by), i.e.
+        known_by (UTC Timestamp or None): only runs whose last lead
+        time was valid by then (run start + largest lead <= known_by), i.e.
         no forecast error from the test window itself or later (data whose
         period overlaps the calibration runs, 2024-2025)."""
         complete = np.isfinite(self.tqw_errors[:, leads, :]).all(axis=(1, 2))
@@ -404,8 +412,8 @@ class NWPErrorModel:
                 rain_amount_unbiased=False, mean_preserving_caps=False, past_runs_only=False):
         """
         Degrade one test window.
-        past_runs_only: replay (and take the bias from) only runs whose errors
-        were known when the demand forecast is issued (first hour - 1 h); for
+        past_runs_only: replay (and take the bias from) only runs whose last
+        required lead time was valid at the issue time (first hour - 1 h); for
         data inside the calibration period (2024-2025). The aggregate rain,
         solar and visibility statistics still come from all runs. Returns (degraded DataFrame, info dict).
         df rows must be the consecutive test hours, times_utc their UTC times.

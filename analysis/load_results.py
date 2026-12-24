@@ -1,5 +1,5 @@
 """
-Core comparison of the revision (this study: 2024-2025 data, evaluation year 2025, 91-day history):
+Core comparison (this study: 2024-2025 data, evaluation year 2025, 91-day history):
 TabPFN-TS against direct XGBoost and XGBoost-TS, with all covariates and with none, observed weather
 (clean_only) and simulated forecast weather at the measured error size (degraded).
 
@@ -21,7 +21,7 @@ Works with partial results: every number states how many of the 12 tasks and whi
 MASE is scaled by the in-sample MAE of the WEEKLY seasonal naive (lag 168) of each fold's lookback window:
 the runs store MASE with the daily naive (lag 24), weekly_scale.py rescales it (checked fold by fold).
 
-Run from the repository root (laptop or cluster; seconds to a few minutes):
+Run from the repository root (seconds to a few minutes):
   python analysis/load_results.py               B = 10,000 resamples
   python analysis/load_results.py --boot 1000   quick look
   python analysis/load_results.py --block 1     independent weeks (check)
@@ -43,7 +43,7 @@ from weekly_scale import to_weekly  # noqa: E402
 
 WEEK_H = 168
 N_WEEKS = 52
-# TabPFN-TS of the revision: TabPFN-3.5 ("TabPFN35T_CalFix*", results tabpfn_ts_2184h_rep<r>).
+# TabPFN-TS: TabPFN-3.5 ("TabPFN35T_CalFix*", results tabpfn_ts_2184h_rep<r>).
 # TABPFN_TS=2.5: the same analysis with TabPFN-2.5 ("TabPFN_CalFix*", results appendix_2184h_rep<r>), the
 # model-version check (write it to its own --out directory).
 TABPFN_TS = os.environ.get("TABPFN_TS", "3.5")
@@ -71,7 +71,7 @@ SC_LABEL = {"clean_only": "observed weather", "degraded": "forecast weather (err
 #   gradient_boosting  XGBoost and XGBoost-TS
 #   statistical        seasonal naive, ARIMA, SARIMAX, Prophet
 #   neural             NeuralProphet
-#   appendix           TabPFN-2.5 (Table E.10) and the released calendar encoding (Table E.9)
+#   appendix           TabPFN-2.5 and the released calendar encoding
 GROUPS = ["tabpfn_ts", "gradient_boosting", "statistical", "neural", "appendix"]
 
 

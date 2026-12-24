@@ -9,8 +9,8 @@ This ensures Prophet's seasonality decomposition uses correct calendar positions
   NeuralProphetForecaster           — with weather covariates (future regressors)
   NeuralProphetForecaster_NoWeather — univariate variant
 
-Yearly seasonality is off by default: the training window (n_train_samples=720,
-30 days) is far shorter than one year. Daily and weekly seasonality stay on.
+Yearly seasonality is off by default: the training window (2,184 hours,
+91 days) is far shorter than one year. Daily and weekly seasonality stay on.
 """
 
 import contextlib
@@ -27,7 +27,7 @@ from models.training_loss import neuralprophet_loss_kwargs
 
 
 # Fixed seed applied immediately before every NeuralProphet model is created
-# (MODEL_SEED of the seed repetitions, revision; unset = 42 as before).
+# (MODEL_SEED of the seed repetitions; unset = 42).
 _NP_SEED = int(os.environ.get("MODEL_SEED") or 42)
 
 
@@ -458,7 +458,7 @@ class NeuralProphetForecaster_NoWeather(BaseForecaster):
 
 
 # ---------------------------------------------------------------------------
-# Covariate variants of Prophet and NeuralProphet (revision: every model with every
+# Covariate variants of Prophet and NeuralProphet (every model with every
 # covariate set). Prophet: covariates as extra regressors (add_regressor), known for the
 # forecast period as for SARIMAX and NeuralProphet.
 # ---------------------------------------------------------------------------

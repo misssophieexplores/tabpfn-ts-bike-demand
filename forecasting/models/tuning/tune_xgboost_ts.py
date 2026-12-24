@@ -1,28 +1,15 @@
 """
-XGBoost_TS Hyperparameter Tuning (Optuna TPE + early stopping)
+Tuning of XGBoost-TS (Optuna TPE + early stopping).
 
-XGBoost on the TabPFN-TS feature table (running index, calendar features, automatic
-seasonality + covariates; NO lagged demand), see models/xgboost_ts_model.py.
-Same procedure as tune_xgboost.py, minus n_lags:
-- Optuna TPE (multivariate), n_estimators not searched but determined by early stopping on the
-  last 15 % (min 24 rows) of each training fold; final n_estimators = mean best iteration.
-- Tuning data = only before the cutoff; horizon config.tune_horizon (24 h); the last
-  config.tune_folds folds (90); objective = mean MAE, imputed hours excluded.
-- --scenario clean_only : covariates = degradable weather variables + holiday + season
-  --scenario no_weather  : no covariates (temporal features only) -> XGBoost_TS_NoWeather
-  --scenario holiday_season : holiday + season, no weather -> XGBoost_TS_HolSeason (not part of this paper)
-- The feature table of every fold does not depend on the hyperparameters: it is built once per
-  fold before the search.
-- Saves results/tuning/xgboost_ts_best_params_<city>_<scenario>_<n_train>_<timestamp>.json
-  (--calfix: corrected calendar features, xgboost_ts_calfix_best_params_*, for XGBoost_TS_CalFix*)
-  (picked up automatically by run_experiments.build_models: the newest file per city/scenario).
+XGBoost on the TabPFN-TS feature table with the corrected calendar encoding (running index, calendar
+features, automatic seasonality + covariates; NO lagged demand), see models/xgboost_ts_model.py.
+Same procedure as tune_direct.py, without n_lags; a trial is scored with the early-stopped model.
+The feature table of every tuning window does not depend on the hyperparameters: it is built once.
+Saves results/tuning/xgboost_ts_calfix_best_params_<city>_<scenario>_<history>_h<H>_<timestamp>.json;
+run_experiments.build_models uses the newest file.
 
-Run (needs the main environment: tabpfn-time-series, xgboost, optuna):
-    python forecasting/models/tuning/tune_xgboost_ts.py                       # all cities, clean_only
-    python forecasting/models/tuning/tune_xgboost_ts.py --scenario no_weather
-    python forecasting/models/tuning/tune_xgboost_ts.py --scenario holiday_season
-    python forecasting/models/tuning/tune_xgboost_ts.py --city seoul --trials 100
-or on the cluster: sbatch slurm/tune_xgboost_ts.sh   (both scenarios, all cities)
+Run (default: all cities and the four horizons):
+    python forecasting/models/tuning/tune_xgboost_ts.py --city london_2024_2025 --scenario clean_only --horizon 24
 """
 
 import sys
@@ -33,7 +20,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2]))  # forecasting/
 import argparse
 import json
 from datetime import datetime
-from typing import Dict, List, Optional
+from typing import Dict, List
 
 import numpy as np
 import optuna
@@ -42,29 +29,21 @@ import xgboost as xgb
 
 optuna.logging.set_verbosity(optuna.logging.WARNING)
 
-from cities import ALL_CITY_NAMES, CITY_NAMES
+from cities import CITY_NAMES
 from config import ForecastConfig
-from evaluation.cv import TimeSeriesCV
+from evaluation.cv import TimeSeriesCV, params_file_tag, tuning_folds
 from evaluation.metrics import MetricsCalculator
-from models.ts_features import NO_CONTEXT_LIMIT, context_df, featurize, future_df
-from models.tuning.tune_xgboost import (
-    EARLY_STOPPING_ROUNDS,
-    EVAL_FRAC,
-    MAX_ESTIMATORS,
-    MIN_EVAL_SIZE,
-    select_covariates,
-)
-from evaluation.cv import params_file_tag, tuning_folds
+from models.training_loss import train_loss
+from models.ts_features import context_df, featurize, future_df
+from models.tuning.xgb_tuning_common import (EARLY_STOPPING_ROUNDS, EVAL_FRAC, HORIZONS, MAX_ESTIMATORS,
+                                             MIN_EVAL_SIZE, SCENARIO_SUFFIX, final_params, select_covariates,
+                                             suggest_params)
 from provenance import check_output_dir, save_params_json
 from run_experiments import load_and_prepare_data
-from models.training_loss import xgb_loss_params, train_loss
-from models.base import HOLSEASON_NAME_SUFFIX, HOLSEASON_SCENARIO, WEATHERONLY_NAME_SUFFIX, WEATHERONLY_SCENARIO
 
 
-def build_fold_tables(splits, fold_indices, config: ForecastConfig, with_covariates: bool,
-                      calfix: bool = False) -> List[dict]:
-    """Feature table, target and scoring masks of every tuning fold (independent of the hyperparameters).
-    calfix=True: corrected calendar features (models/calendar_fix.py), as the _CalFix models."""
+def build_fold_tables(splits, fold_indices, config: ForecastConfig, with_covariates: bool) -> List[dict]:
+    """Feature table, target and scoring masks of every tuning fold (independent of the hyperparameters)."""
     covs = list(config.weather_covariates) if with_covariates else []
     calc = MetricsCalculator()
     tables = []
@@ -79,9 +58,7 @@ def build_fold_tables(splits, fold_indices, config: ForecastConfig, with_covaria
         train_X, train_y, test_X = featurize(
             context_df(y_train, X_train, with_covariates),
             future_df(X_test, len(test_df), with_covariates),
-            **({"calfix": True} if calfix else {}),
-            # expanding training window: the whole history, not the library's 4096-h cut
-            **({"max_context_length": NO_CONTEXT_LIMIT} if config.expanding else {}),
+            calfix=True,
         )
         if len(train_X) != len(train_df):
             raise RuntimeError(f"fold {fold_idx}: feature table has {len(train_X)} rows, "
@@ -116,23 +93,8 @@ def evaluate_params_on_fold(tab: dict, params: Dict, use_early_stopping: bool = 
     return float(metrics["MAE"]), float(metrics["RMSE"]), best_iteration
 
 
-SCENARIOS = ("clean_only", "no_weather", HOLSEASON_SCENARIO, WEATHERONLY_SCENARIO)
-MODEL_NAMES = {"clean_only": "XGBoost_TS", "no_weather": "XGBoost_TS_NoWeather",
-               HOLSEASON_SCENARIO: "XGBoost_TS" + HOLSEASON_NAME_SUFFIX,
-               WEATHERONLY_SCENARIO: "XGBoost_TS" + WEATHERONLY_NAME_SUFFIX}
-
-
-def model_name(scenario: str, calfix: bool) -> str:
-    """'XGBoost_TS[_CalFix][_NoWeather|_HolSeason]', as the experiment's model name."""
-    return MODEL_NAMES[scenario].replace("XGBoost_TS", "XGBoost_TS_CalFix" if calfix else "XGBoost_TS")
-
-
 def tune_xgboost_ts(df: pd.DataFrame, config: ForecastConfig, city: str, scenario: str = "clean_only",
-                    calfix: bool = False,
-                    trials: int = 100, seed: int = 42, verbose: bool = True,
-                    horizon: Optional[int] = None) -> Dict:
-    if scenario not in SCENARIOS:
-        raise ValueError(f"scenario must be one of {SCENARIOS}")
+                    trials: int = 100, seed: int = 42, verbose: bool = True, horizon: int = 24) -> Dict:
     with_covariates = scenario != "no_weather"
     config.weather_covariates = select_covariates(config, df, scenario)
     cv = TimeSeriesCV(config)
@@ -154,7 +116,7 @@ def tune_xgboost_ts(df: pd.DataFrame, config: ForecastConfig, city: str, scenari
               f"{config.weather_covariates if with_covariates else []}")
         print("Building the feature tables of the tuning folds ...", flush=True)
 
-    tables = build_fold_tables(splits, tune_split_indices, config, with_covariates, calfix=calfix)
+    tables = build_fold_tables(splits, tune_split_indices, config, with_covariates)
     n_features = tables[0]["train_X"].shape[1]
     if verbose:
         print(f"Feature table: {n_features} columns {list(tables[0]['train_X'].columns)}")
@@ -163,22 +125,7 @@ def tune_xgboost_ts(df: pd.DataFrame, config: ForecastConfig, city: str, scenari
     trial_best_iterations: Dict[int, List[int]] = {}
 
     def objective(trial: optuna.Trial) -> float:
-        params = {
-            **xgb_loss_params(),
-            "random_state": 42,
-            "tree_method": "hist",
-            "n_jobs": -1,
-            "n_estimators": MAX_ESTIMATORS,
-            "early_stopping_rounds": EARLY_STOPPING_ROUNDS,
-            "learning_rate": trial.suggest_float("learning_rate", 0.005, 0.2, log=True),
-            "max_depth": trial.suggest_int("max_depth", 2, 12),
-            "min_child_weight": trial.suggest_float("min_child_weight", 1.0, 80.0),
-            "subsample": trial.suggest_float("subsample", 0.6, 1.0),
-            "colsample_bytree": trial.suggest_float("colsample_bytree", 0.6, 1.0),
-            "gamma": trial.suggest_float("gamma", 0.0, 20.0),
-            "reg_lambda": trial.suggest_float("reg_lambda", 1e-3, 50.0, log=True),
-            "reg_alpha": trial.suggest_float("reg_alpha", 1e-10, 5.0, log=True),
-        }
+        params = suggest_params(trial)
         maes, best_iters = [], []
         for tab in tables:
             try:
@@ -202,14 +149,7 @@ def tune_xgboost_ts(df: pd.DataFrame, config: ForecastConfig, city: str, scenari
 
     best_trial = study.best_trial
     best_n_estimators = int(np.mean(trial_best_iterations[best_trial.number]))
-    best_params = {
-        **xgb_loss_params(),
-        "random_state": 42,
-        "tree_method": "hist",
-        "n_jobs": -1,
-        "n_estimators": best_n_estimators,
-        **best_trial.params,
-    }
+    best_params = final_params(best_trial.params, best_n_estimators)
     if verbose:
         print("\n" + "=" * 70 + "\nBEST PARAMETERS FOUND\n" + "=" * 70)
         print(f"Tuning MAE={best_trial.value:.2f} | n_estimators (early stopping)={best_n_estimators}")
@@ -234,12 +174,12 @@ def tune_xgboost_ts(df: pd.DataFrame, config: ForecastConfig, city: str, scenari
     return {
         "city": city,
         "scenario": scenario,
-        "model": model_name(scenario, calfix),
-        "calfix": bool(calfix),
+        "model": "XGBoost_TS_CalFix" + SCENARIO_SUFFIX[scenario],
+        "calfix": True,
         "n_train_samples": config.n_train_samples,
-        "history_hours": None if config.expanding else int(config.history_hours),
+        "history_hours": int(config.history_hours),
         "train_loss": train_loss(),   # TRAIN_LOSS (models/training_loss.py)
-        "train_window": config.train_window,
+        "train_window": "rolling",
         "window_tag": params_file_tag(config, horizon),
         "tuning_period": cv.get_tuning_period(tune_df),
         "xgb_params": best_params,
@@ -247,7 +187,7 @@ def tune_xgboost_ts(df: pd.DataFrame, config: ForecastConfig, city: str, scenari
             "search_type": "optuna_tpe_multivariate_with_early_stopping",
             "trials": int(trials),
             "tune_horizon": int(config.tune_horizon),
-            "per_horizon": horizon is not None,
+            "per_horizon": True,
             "tune_folds": len(tables),
             "seed": int(seed),
             "metric_optimized": "MAE",
@@ -268,42 +208,37 @@ def save_results(params: dict, output_dir: str) -> Path:
     out_dir = Path(output_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
     timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-    city, scenario = params["city"], params["scenario"]
-    n_train = params.get("window_tag", params["n_train_samples"])
-    prefix = "xgboost_ts_calfix" if params.get("calfix") else "xgboost_ts"
-    return save_params_json(params, out_dir / f"{prefix}_best_params_{city}_{scenario}_{n_train}_{timestamp}.json")
+    name = f"xgboost_ts_calfix_best_params_{params['city']}_{params['scenario']}_{params['window_tag']}_{timestamp}.json"
+    return save_params_json(params, out_dir / name)
 
 
-def run_city(city: str, args) -> None:
+def run_city(city: str, horizon: int, args) -> None:
     from cities import get_config
     config = get_config(city)
     df, _ = load_and_prepare_data(config)
     print(f"Loaded {len(df)} observations for {city}")
-    params = tune_xgboost_ts(df, config, city, scenario=args.scenario, calfix=args.calfix,
-                    trials=args.trials, seed=args.seed, horizon=args.horizon)
+    params = tune_xgboost_ts(df, config, city, scenario=args.scenario, trials=args.trials, seed=args.seed,
+                             horizon=horizon)
     save_results(params, args.output_dir)
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="Tune XGBoost_TS (Optuna TPE + early stopping)")
-    parser.add_argument("--city", choices=ALL_CITY_NAMES, default=None,
+    parser = argparse.ArgumentParser(description="Tune XGBoost-TS")
+    parser.add_argument("--city", choices=CITY_NAMES, default=None,
                         help="City to tune (default: all cities)")
-    parser.add_argument("--scenario", choices=list(SCENARIOS), default="clean_only")
+    parser.add_argument("--scenario", choices=list(SCENARIO_SUFFIX), default="clean_only")
     parser.add_argument("--trials", type=int, default=100)
     parser.add_argument("--seed", type=int, default=42)
     parser.add_argument("--output-dir", default="results/tuning")
-    parser.add_argument("--calfix", action="store_true",
-                        help="corrected calendar features (models/calendar_fix.py): tunes the _CalFix "
-                             "model, writes <prefix>_calfix_best_params_*.json")
-    parser.add_argument("--horizon", type=int, default=None, choices=[6, 24, 48, 168],
-                        help="tune at this horizon (revision; files *_h<H>_*). Default: the "
-                             "24-h tuning (files without _h)")
+    parser.add_argument("--horizon", type=int, default=None, choices=HORIZONS,
+                        help="Horizon to tune (default: all four)")
     args = parser.parse_args()
     check_output_dir(args.output_dir)   # a read-only folder must stop the job now, not after hours
 
     for city in ([args.city] if args.city else CITY_NAMES):
-        print("\n" + "=" * 70 + f"\nTUNING XGBOOST_TS{'_CALFIX' if args.calfix else ''} FOR: {city.upper()} ({args.scenario})\n" + "=" * 70)
-        run_city(city, args)
+        for horizon in ([args.horizon] if args.horizon else HORIZONS):
+            print("\n" + "=" * 70 + f"\nTUNING XGBOOST_TS FOR: {city.upper()} ({args.scenario}, {horizon} h)\n" + "=" * 70)
+            run_city(city, horizon, args)
     print("\n" + "=" * 70 + "\nALL TUNING COMPLETE\n" + "=" * 70)
 
 

@@ -5,8 +5,8 @@ bike-demand forecast-error calibration (Seoul, London, Washington DC).
 
 Run this on a computer with normal internet access:
 
-    pip install requests eccodes        # eccodes only needed for the GEFS part
-    python fetch_nwp_data.py            # everything, ~4 h budget for GEFS
+    pip install requests eccodes        # eccodes only needed for --only gefs
+    python fetch_nwp_data.py            # everything the calibration needs
     python fetch_nwp_data.py --check    # 1 test request per source, then exit
 
 Everything is resumable: stop with Ctrl-C and start again, finished pieces
@@ -19,13 +19,13 @@ Sources (all free, no account):
      https://open-meteo.com/en/docs/single-runs-api   (CC-BY 4.0, non-commercial)
   2. Open-Meteo Historical Weather API - ERA5 family reanalysis at the same
      points, for the data years and for 2024-2026 (reference / "truth" that
-     matches how the London and DC training covariates were built).
+     is the source of the weather covariates).
      https://open-meteo.com/en/docs/historical-weather-api
   3. NOAA ISD hourly station observations: Seoul 47108, London Heathrow
      03772, Washington Reagan National 72405-13743.
      https://www.ncei.noaa.gov/data/global-hourly/access/
-  4. NOAA GEFSv12 reforecast, control member c00, 00 UTC runs 2011-2018 (the
-     years of the bike data), lead 3-180 h every 3 h, nearest 0.25 deg point.
+  4. Optional, not used in the paper (--only gefs): NOAA GEFSv12 reforecast, control member c00,
+     00 UTC runs, lead 3-180 h every 3 h, nearest 0.25 deg point.
      https://noaa-gefs-retrospective.s3.amazonaws.com  (NOAA Open Data)
 
 Raw downloads are kept under nwp_data/raw (GEFS GRIB subsets can be large,
@@ -49,7 +49,7 @@ import time
 import zipfile
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))  # forecasting/
-from cities import ALL_CITIES as _REGISTRY  # noqa: E402
+from cities import CITIES as _REGISTRY  # noqa: E402
 
 
 def utcnow():
@@ -867,7 +867,7 @@ def main():
     ap.add_argument("--discard-grib", action="store_true",
                     help="do not keep GEFS GRIB subsets on disk (manifest keeps "
                          "URL + byte range + SHA-256 for exact re-download)")
-    ap.add_argument("--only", default="isd,archive,single,gefs",
+    ap.add_argument("--only", default="isd,archive,single",
                     help="comma list of parts: isd,archive,single,gefs")
     ap.add_argument("--check", action="store_true", help="test each source and exit")
     ap.add_argument("--pack-only", action="store_true", help="only (re)build the zip")

@@ -10,7 +10,7 @@ of the local clock from 2024-01-01 00:00 to 2025-12-31 23:00, and a short report
 (data/provenance/recent/<city>_report.txt). Downloads go to data/provenance/recent/raw/<city>/ (outside git)
 and are reused when the script runs again.
 
-Steps, the same as for the original data where the original data had them:
+Steps:
 1. Rentals per hour: every trip counted in the hour of its start (local clock).
    - Washington: Capital Bikeshare monthly trip files (s3.amazonaws.com/capitalbikeshare-data), 24 files.
    - London: TfL Santander Cycles journey extracts (cycling.data.tfl.gov.uk), every extract that overlaps the
@@ -18,22 +18,21 @@ Steps, the same as for the original data where the original data had them:
    - Seoul: the yearly rental-history files of data.seoul.go.kr (dataset OA-15182, "서울특별시 공공자전거
      대여이력 정보"). The portal has no direct download link: download the 2024 and 2025 zip files by hand
      into data/provenance/recent/raw/seoul/ first. The script reads every CSV inside them (column 대여일시).
-   - (--city philadelphia: Indego trip files; not part of the paper.)
 2. Missing hours: hours without data (no trip in 3 or more consecutive hours, i.e. an outage or a missing
    file; and the hour that does not exist on the clock when daylight saving starts) are filled in from the
    same hour 24 hours earlier or, if that is filled in too, 7 days earlier, and get Functioning Day = No
    (scored nowhere, kept for training), as in the paper.
    Known issue (London, Washington): the hour that occurs twice when daylight saving ends is ONE record with
    the trips of both clock hours (about twice the normal count) and Functioning Day = Yes. The data files of
-   the revision runs were built this way; the analysis does not score this hour in 2025
+   the paper were built this way; the analysis does not score this hour in 2025
    (analysis/load_results.py, OUTAGES).
-3. Weather: Open-Meteo Historical Weather API, as for the original London and Washington data: temperature,
+3. Weather: Open-Meteo Historical Weather API: temperature,
    humidity, dew point, rain, snowfall, wind speed (m/s), solar radiation; precipitation_mm = rain +
    snowfall / 0.7; snow depth (cm) at the weather station of the city (forecasting/cities.py), as before.
    Downloaded in UTC and converted to the local clock (repeated autumn hour: first kept; missing spring
-   hour: interpolated). Seoul: Open-Meteo at station 108 (the original Seoul data had the KMA station).
+   hour: interpolated). Seoul: Open-Meteo at station 108.
    Downloaded once: saved in raw/<city>/ and read from there in every later run.
-4. Visibility (km): Visual Crossing, as for the original London and Washington data; needs your key in
+4. Visibility (km): Visual Crossing; needs your key in
    VISUALCROSSING_KEY (environment or .env). Not redistributable: the CSV stays out of public copies.
    Every month is saved as soon as it arrives (raw/<city>/visibility_visualcrossing/<month>.csv) and never
    requested again; a run that stops continues with the first month not yet saved.
@@ -49,7 +48,6 @@ import re
 import sys
 import time
 import zipfile
-from datetime import date
 from pathlib import Path
 
 import numpy as np
@@ -58,21 +56,17 @@ import requests
 
 REPO = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(REPO / "forecasting"))
-from cities import ALL_CITIES, CITIES  # noqa: E402  (the station coordinates of the cities)
+from cities import CITIES  # noqa: E402  (the station coordinates of the cities)
 
 START, END = pd.Timestamp("2024-01-01 00:00"), pd.Timestamp("2025-12-31 23:00")
 RAW = REPO / "data" / "provenance" / "recent" / "raw"
 OUT_NAME = {"seoul": "Seoul_2024_2025_BikeData.csv", "london": "London_2024_2025_BikeData.csv",
-            "washington": "Washington_2024_2025_BikeData.csv", "philadelphia": "Philadelphia_2024_2025_BikeData.csv"}
-TIMEZONE = {"seoul": "Asia/Seoul", "london": "Europe/London", "washington": "America/New_York",
-            "philadelphia": "America/New_York"}
-# Open-Meteo coordinates (the same as for the older 2011-2018 data); Seoul: station 108
-# Philadelphia: City Hall (not part of the paper)
-WEATHER_POINT = {"seoul": (37.5714, 126.9658), "london": (51.5074, -0.1278), "washington": (38.9073, -77.0369),
-                 "philadelphia": (39.9526, -75.1652)}
-VC_LOCATION = {"seoul": "Seoul,KR", "london": "London,UK", "washington": "Washington,DC",
-               "philadelphia": "Philadelphia,PA"}
-HOLIDAYS = {"seoul": ("KR", None), "london": ("GB", "ENG"), "washington": ("US", None), "philadelphia": ("US", None)}
+            "washington": "Washington_2024_2025_BikeData.csv"}
+TIMEZONE = {"seoul": "Asia/Seoul", "london": "Europe/London", "washington": "America/New_York"}
+# Open-Meteo coordinates; Seoul: station 108
+WEATHER_POINT = {"seoul": (37.5714, 126.9658), "london": (51.5074, -0.1278), "washington": (38.9073, -77.0369)}
+VC_LOCATION = {"seoul": "Seoul,KR", "london": "London,UK", "washington": "Washington,DC"}
+HOLIDAYS = {"seoul": ("KR", None), "london": ("GB", "ENG"), "washington": ("US", None)}
 MISSING_RUN_H = 3          # this many or more consecutive hours without a trip = no data
 
 
@@ -208,36 +202,6 @@ def counts_seoul() -> pd.Series:
     return pd.concat(counts).groupby(level=0).sum().sort_index()
 
 
-def indego_trips(folder: Path) -> pd.DataFrame:
-    """trip_id and start_time of every Indego trip file in `folder` (csv files and csv files inside zips)."""
-    parts = []
-
-    def read(f):
-        d = pd.read_csv(f, usecols=lambda c: c.strip().lower() in ("trip_id", "start_time"), dtype=str)
-        d.columns = [c.strip().lower() for c in d.columns]
-        parts.append(d)
-
-    for path in sorted(folder.iterdir()):
-        if path.suffix.lower() == ".csv":
-            read(path)
-        elif path.suffix.lower() == ".zip":
-            with zipfile.ZipFile(path) as z:
-                for m in z.namelist():
-                    if m.lower().endswith(".csv") and not m.startswith("__MACOSX"):
-                        with z.open(m) as f:
-                            read(f)
-    if not parts:
-        raise SystemExit(f"Philadelphia: no trip files in {folder}. Download the quarterly files 2024 Q1 - 2025 Q4 "
-                         "from https://www.rideindego.com/about/data/ into that folder.")
-    return pd.concat(parts, ignore_index=True).dropna().drop_duplicates("trip_id")
-
-
-def counts_philadelphia() -> pd.Series:
-    trips = indego_trips(RAW / "philadelphia")
-    log(f"  {len(trips):,} trips")
-    return hourly_counts(trips["start_time"])
-
-
 # ----------------------------------------------------------------------------- 2. missing hours
 def fill_missing(counts: pd.Series, tz: str):
     """(cnt, observed) on the hourly local-clock grid of the period. Not observed: runs of MISSING_RUN_H or
@@ -300,7 +264,7 @@ def weather(city: str) -> pd.DataFrame:
     lat, lon = WEATHER_POINT[city]
     w = open_meteo(city, "weather", lat, lon, ["temperature_2m", "relative_humidity_2m", "dew_point_2m", "rain",
                                                "snowfall", "wind_speed_10m", "shortwave_radiation"], tz)
-    st = (CITIES.get(city) or ALL_CITIES[f"{city}_2024_2025"])["station"]
+    st = CITIES[f"{city}_2024_2025"]["station"]
     snow = open_meteo(city, "snow_depth", st["lat"], st["lon"], ["snow_depth"], tz)
     out = pd.DataFrame({
         "temperature_c": w["temperature_2m"], "humidity_percent": w["relative_humidity_2m"],
@@ -363,7 +327,7 @@ def holiday_flag(city: str, grid: pd.DatetimeIndex) -> np.ndarray:
 
 def season_code(city: str, grid: pd.DatetimeIndex) -> np.ndarray:
     """0 spring, 1 summer, 2 autumn, 3 winter."""
-    if city in ("washington", "philadelphia"):                 # astronomical, as the original Washington file
+    if city == "washington":                 # astronomical
         md = grid.month * 100 + grid.day
         return np.select([(md >= 321) & (md < 621), (md >= 621) & (md < 923), (md >= 923) & (md < 1221)],
                          [0, 1, 2], default=3)
@@ -372,7 +336,7 @@ def season_code(city: str, grid: pd.DatetimeIndex) -> np.ndarray:
 
 
 def main():
-    ap = argparse.ArgumentParser(description="Recent bike data 2024-2025 (revision)")
+    ap = argparse.ArgumentParser(description="Bike data 2024-2025")
     ap.add_argument("--city", required=True, choices=sorted(OUT_NAME))
     ap.add_argument("--visibility-only", action="store_true",
                     help="only add visibility_km (Visual Crossing) to the existing data/ file, without a rebuild")
@@ -391,8 +355,7 @@ def main():
         log(f"Written {out} (visibility_km added)")
         return
     log(f"== {city}: rentals per hour")
-    counts = {"washington": counts_washington, "london": counts_london, "seoul": counts_seoul,
-              "philadelphia": counts_philadelphia}[city]()
+    counts = {"washington": counts_washington, "london": counts_london, "seoul": counts_seoul}[city]()
     cnt, observed = fill_missing(counts, tz)
     grid = cnt.index
     log(f"== {city}: weather (Open-Meteo)")

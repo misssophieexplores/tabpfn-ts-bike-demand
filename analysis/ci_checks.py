@@ -1,4 +1,4 @@
-"""Robustness of the CIs of the research-question comparisons (Tables E.7 and E.8, column All).
+"""Robustness of the CIs of the research-question comparisons (CI tables by horizon and by city, column All).
 
 1. Block length: the circular block bootstrap with blocks of 1, 2, 4 (paper) and 8 weeks.
 2. Bonferroni: the 4-week CIs widened to the percentiles 2.5/k and 100 - 2.5/k, k = number of comparisons.
@@ -18,7 +18,7 @@ from tables import FAMS, run  # noqa: E402
 from load_results import boot_weights, load, week_sums  # noqa: E402
 from model_variants import ALL_SC, CITY  # noqa: E402
 
-# the comparisons of Tables E.7 and E.8 (RQ1-RQ3), plus XGBoost_TS forecast weather vs S1 (text)
+# the comparisons of the CI tables by horizon and by city (RQ1-RQ3), plus XGBoost_TS forecast weather vs S1 (text)
 NAMED = ["TabPFN-TS vs XGBoost (direct), S1", "TabPFN-TS vs XGBoost-TS, S1",
          "TabPFN-TS, S3 vs S1 (gain)", "XGBoost (direct), S3 vs S1 (gain)",
          "difference gain S3: TabPFN-TS minus XGBoost (direct)",

@@ -14,7 +14,7 @@ Usage:
     python forecasting/models/tuning/tune_arima.py
 
     # Tune a specific city only:
-    python forecasting/models/tuning/tune_arima.py --city seoul
+    python forecasting/models/tuning/tune_arima.py --city seoul_2024_2025
 """
 
 import sys
@@ -24,12 +24,11 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2]))  # forecasting/
 sys.path.insert(0, str(Path(__file__).resolve().parent))      # models/tuning/
 
 import argparse
-import json
 from datetime import datetime
 
 import pandas as pd
 
-from cities import ALL_CITY_NAMES, CITY_NAMES
+from cities import CITY_NAMES
 from config import ForecastConfig
 from run_experiments import load_and_prepare_data
 from provenance import check_output_dir, save_params_json
@@ -112,7 +111,7 @@ def run_city(city: str, args) -> None:
 
 def main():
     parser = argparse.ArgumentParser(description='Tune ARIMA order (auto_arima candidates, MAE selection)')
-    parser.add_argument('--city', type=str, choices=ALL_CITY_NAMES,
+    parser.add_argument('--city', type=str, choices=CITY_NAMES,
                         default=None, help='City to tune (default: all cities)')
     parser.add_argument('--search-folds', type=int, default=6,
                         help='Folds for auto_arima candidate orders, spread evenly over the tune '

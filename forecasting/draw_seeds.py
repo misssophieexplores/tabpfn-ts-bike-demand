@@ -6,7 +6,7 @@ The weather seeds are kept at least REPETITION_SEED_STEP apart (and from 42), so
 (weather seed + 10,000 x horizon + fold) of two repetitions never coincide.
 
 Run once, from the repository root:  python forecasting/draw_seeds.py
-Writes results/seeds.json (refuses to overwrite it). The job scripts read it (slurm/run_experiments.sh).
+Writes results/seeds.json (refuses to overwrite it).
 """
 import json
 import secrets
@@ -35,7 +35,7 @@ def main():
                 break
         used.append(w)
         reps[str(r)] = dict(model_seed=secrets.randbelow(2 ** 31 - 1), weather_seed=w)
-    data = dict(design="y25", drawn_utc=datetime.now(timezone.utc).isoformat(timespec="seconds"),
+    data = dict(drawn_utc=datetime.now(timezone.utc).isoformat(timespec="seconds"),
                 method="repetition 0: fixed 42 (main results); others: secrets.randbelow (operating-system randomness)",
                 repetitions=reps)
     OUT.write_text(json.dumps(data, indent=2) + "\n")

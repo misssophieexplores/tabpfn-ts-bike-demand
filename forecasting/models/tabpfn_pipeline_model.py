@@ -1,21 +1,19 @@
 """
-TabPFN-TS Pipeline forecasting models (new API).
+TabPFN-TS with TabPFN-2.5 (appendix of the paper), through TabPFNTSPipeline of tabpfn-time-series.
+Covariates are passed as extra columns; context length and features are handled by the pipeline.
 
-Uses TabPFNTSPipeline introduced in the updated tabpfn-time-series release.
-Covariates are passed directly as extra columns — no manual FeatureTransformer needed.
-Context length and truncation are handled internally by the pipeline.
-
-Three variants:
-  - TabPFNPipelineForecaster:            WITH weather covariates     (model name "TabPFN")
-  - TabPFNPipelineForecaster_NoWeather:  WITHOUT weather covariates  (model name "TabPFN_NoWeather")
-  - TabPFNPipelineForecaster_HolSeason:  holiday + season, no weather (model name "TabPFN_HolSeason", not part of this paper)
+  TabPFNPipelineForecaster                      -> "TabPFN"                     (all covariates)
+  TabPFNPipelineForecaster_NoWeather            -> "TabPFN_NoWeather"           (no covariates)
+  TabPFNPipelineForecaster_CalFix               -> "TabPFN_CalFix"              (corrected calendar encoding)
+  TabPFNPipelineForecaster_CalFix_NoWeather     -> "TabPFN_CalFix_NoWeather"
+  TabPFNPipelineForecaster_CalFix_WeatherOnly   -> "TabPFN_CalFix_WeatherOnly"
 
 The TabPFN model is pinned to TabPFN v2.5 (TABPFN_MODEL_CONFIG). Without the
 pin, the checkpoint depends on the installed tabpfn-time-series version
 (e.g. 1.0.10: TabPFN v2; 1.1.0 and 1.2.0: TabPFN v3; 1.3.0: TabPFN v3.5).
 
-Both set needs_datetime = True so run_experiments.py attaches a real
-DatetimeIndex to X_train/X_test from the dataset's date column.
+needs_datetime = True: run_experiments.py attaches a real DatetimeIndex to X_train/X_test
+from the dataset's date column.
 """
 
 import os
@@ -32,22 +30,21 @@ import numpy as np
 import pandas as pd
 from typing import Optional
 
-from models.base import BaseForecaster, HOLSEASON_NAME_SUFFIX, WEATHERONLY_NAME_SUFFIX
+from models.base import BaseForecaster, WEATHERONLY_NAME_SUFFIX
 from tabpfn_time_series import TabPFNTSPipeline, TabPFNMode
 from tabpfn_time_series.pipeline import TABPFN_TS_DEFAULT_FEATURES
 from models.calendar_fix import CALFIX_FEATURES
 
 # TabPFN v2.5 regressor, default checkpoint (tabpfn downloads it on first use)
 TABPFN_MODEL_CONFIG = {"model_path": "tabpfn-v2.5-regressor-v2.5_default.ckpt"}
-if os.environ.get("MODEL_SEED"):           # seed runs (methods review R8); unset = TabPFN's default seed
+if os.environ.get("MODEL_SEED"):           # seed runs; unset = TabPFN's default seed
     TABPFN_MODEL_CONFIG["random_state"] = int(os.environ["MODEL_SEED"])
 
 
 def free_gpu_memory():
     """Return the GPU memory cached by PyTorch to the driver after every forecast. Several model processes
     (servers of other models, TabPFN-2.5 in the main process) share ONE GPU in a job; PyTorch keeps its peak
-    memory cached, so a model that ran first would otherwise starve the next ones (out of memory, run of
-    15 Nov). Does not change any forecast."""
+    memory cached, so a model that ran first would otherwise starve the next ones (out of memory). Does not change any forecast."""
     try:
         import gc
         import torch
@@ -114,7 +111,6 @@ class TabPFNPipelineForecaster(BaseForecaster):
             tabpfn_mode=self.tabpfn_mode,
             tabpfn_model_config=TABPFN_MODEL_CONFIG,
             temporal_features=self.temporal_features,
-            **({"max_context_length": self.max_context_length} if getattr(self, "max_context_length", None) else {}),
         )
         self._is_fitted = True
 
@@ -157,21 +153,6 @@ class TabPFNPipelineForecaster(BaseForecaster):
         self.pipeline = None
         self.context_df = None
         self.last_timestamp = None
-
-
-class TabPFNPipelineForecaster_HolSeason(TabPFNPipelineForecaster):
-    """
-    TabPFN-TS with holiday and season, without weather (model name
-    "TabPFN_HolSeason", not part of this paper). Same model and pipeline as TabPFN; the
-    experiment passes only the holiday and season columns (holiday_season_only),
-    and the degraded scenarios are skipped.
-    """
-
-    holiday_season_only = True
-
-    def __init__(self, tabpfn_mode: TabPFNMode = TabPFNMode.LOCAL):
-        super().__init__(tabpfn_mode=tabpfn_mode)
-        self.name = "TabPFN" + HOLSEASON_NAME_SUFFIX
 
 
 class TabPFNPipelineForecaster_NoWeather(BaseForecaster):
@@ -220,7 +201,6 @@ class TabPFNPipelineForecaster_NoWeather(BaseForecaster):
             tabpfn_mode=self.tabpfn_mode,
             tabpfn_model_config=TABPFN_MODEL_CONFIG,
             temporal_features=self.temporal_features,
-            **({"max_context_length": self.max_context_length} if getattr(self, "max_context_length", None) else {}),
         )
         self._is_fitted = True
 
@@ -287,20 +267,9 @@ class TabPFNPipelineForecaster_CalFix_NoWeather(TabPFNPipelineForecaster_NoWeath
         self.name = "TabPFN_CalFix_NoWeather"
 
 
-class TabPFNPipelineForecaster_CalFix_HolSeason(TabPFNPipelineForecaster_CalFix):
-    """TabPFN-TS with holiday + season, corrected calendar features ("TabPFN_CalFix_HolSeason")."""
-
-    holiday_season_only = True
-
-    def __init__(self, tabpfn_mode: TabPFNMode = TabPFNMode.LOCAL):
-        super().__init__(tabpfn_mode=tabpfn_mode)
-        self.name = "TabPFN_CalFix" + HOLSEASON_NAME_SUFFIX
-
-
-
 class TabPFNPipelineForecaster_CalFix_WeatherOnly(TabPFNPipelineForecaster_CalFix):
     """TabPFN-TS with the weather covariates, without holiday and season, corrected calendar
-    features ("TabPFN_CalFix_WeatherOnly", revision). Degraded like TabPFN_CalFix."""
+    features ("TabPFN_CalFix_WeatherOnly"). Degraded like TabPFN_CalFix."""
 
     weather_only = True
 

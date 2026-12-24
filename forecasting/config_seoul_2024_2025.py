@@ -1,4 +1,4 @@
-"""Seoul with recent data (January 2024 - December 2025): see config_recent.py."""
+"""Seoul, January 2024 - December 2025: see config_recent.py."""
 from config_recent import get_recent_config
 
 

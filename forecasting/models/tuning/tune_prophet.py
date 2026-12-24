@@ -3,7 +3,7 @@ Prophet Hyperparameter Tuning (random search)
 
 Tunes: changepoint_prior_scale, seasonality_prior_scale, seasonality_mode
 
-Seasonality: daily and weekly on, yearly off (the 30-day training window is
+Seasonality: daily and weekly on, yearly off (the 91-day training window is
 far shorter than one year). holidays_prior_scale is not tuned: the model has
 no holidays, so it has no effect.
 
@@ -12,10 +12,10 @@ Usage:
     python forecasting/models/tuning/tune_prophet.py
 
     # Tune a specific city only:
-    python forecasting/models/tuning/tune_prophet.py --city seoul
+    python forecasting/models/tuning/tune_prophet.py --city seoul_2024_2025
 
     # Override trials or seed:
-    python forecasting/models/tuning/tune_prophet.py --city seoul --trials 100
+    python forecasting/models/tuning/tune_prophet.py --city seoul_2024_2025 --trials 100
 """
 
 import sys
@@ -36,9 +36,9 @@ from typing import Dict, List, Optional, Tuple
 import numpy as np
 import pandas as pd
 
-from cities import ALL_CITY_NAMES, CITY_NAMES
+from cities import CITY_NAMES
 from config import ForecastConfig
-from evaluation.cv import TimeSeriesCV, stat_horizon_tag, stat_tuning_folds
+from evaluation.cv import TimeSeriesCV, stat_tuning_folds
 from evaluation.metrics import MetricsCalculator
 from run_experiments import load_and_prepare_data
 from provenance import check_output_dir, save_params_json
@@ -272,7 +272,7 @@ def tune_prophet(
     rmse_std = float(np.std(rmse_values)) if rmse_values else float("nan")
 
     if verbose:
-        print(f"\nValidation results:")
+        print("\nValidation results:")
         print(f"  MAE:  {mae_mean:.2f} ± {mae_std:.2f}")
         print(f"  RMSE: {rmse_mean:.2f} ± {rmse_std:.2f}")
 
@@ -347,7 +347,7 @@ def main() -> None:
     parser.add_argument(
         "--city",
         type=str,
-        choices=ALL_CITY_NAMES,
+        choices=CITY_NAMES,
         default=None,
         help="City to tune (default: all cities)",
     )

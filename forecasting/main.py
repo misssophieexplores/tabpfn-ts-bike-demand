@@ -4,44 +4,41 @@ main.py — Multi-city forecasting orchestrator.
 Runs run_weather_baseline.py sequentially for each city, passing in the
 appropriate city config. No manual file swapping needed.
 
+Without options: the cities, models and settings of the paper, repetition 0 (seed 42). Results go to
+results/detailed_results_master_run_2184h_rep0.csv (another name: RESULTS_VERSION). All runs of the paper, with
+the three repetitions: run_paper_experiments.sh.
+
 Usage:
-    # Run all cities
     python forecasting/main.py
-
-    # Run a subset
-    python forecasting/main.py --cities seoul washington
-
-    # Only some models
-    python forecasting/main.py --models kumo_large kumo_large_noweather
-
-    # All models of v8 (run_experiments.V8_MODEL_KEYS; may be mixed with other keys)
-    python forecasting/main.py --models v8
-
-    # Protocol of the paper (PROTOCOL=paper1r; all runs: run_paper_experiments.sh)
-    PROTOCOL=paper1r REPETITION=0 MODEL_SEED=42 RESULTS_VERSION=r1_rep0 python forecasting/main.py --models r1
-
-    # Holiday + season variants, not part of this paper (run_experiments.HOLSEASON_MODEL_KEYS)
-    python forecasting/main.py --models tabpfn_holseason xgboost_holseason xgboost_ts_holseason
+    python forecasting/main.py --cities seoul_2024_2025 --models xgboost_direct xgboost_direct_noweather
 """
 import argparse
+import os
 import sys
 import time
 import traceback
 from datetime import datetime
 from pathlib import Path
 
-from run_weather_baseline import main as run_baseline
+# Settings of the paper, before the models are imported (they read MODEL_SEED at import). Repetitions 1 and 2 need
+# the seeds of results/seeds.json (run_paper_experiments.sh sets them).
+os.environ.setdefault("PROTOCOL", "paper1r")
+os.environ.setdefault("STAT_PER_HORIZON", "1")
+if os.environ.get("REPETITION", "0") == "0":
+    os.environ.setdefault("MODEL_SEED", "42")
+
+from run_weather_baseline import main as run_baseline  # noqa: E402
 
 
 # ---------------------------------------------------------------------------
 # Cities: registered in cities.py
 # ---------------------------------------------------------------------------
-from cities import ALL_CITY_NAMES, CITY_NAMES, get_config as city_config
+from cities import CITY_NAMES, get_config as city_config
 
 
 def get_configs():
     """All city configs as a dict (cities.py)."""
-    return {city: city_config(city) for city in ALL_CITY_NAMES}
+    return {city: city_config(city) for city in CITY_NAMES}
 
 
 # ---------------------------------------------------------------------------
@@ -55,7 +52,7 @@ def main():
     parser.add_argument(
         "--cities",
         nargs="+",
-        choices=ALL_CITY_NAMES,
+        choices=CITY_NAMES,
         default=CITY_NAMES,
         help="Which cities to run (default: all).",
     )
@@ -63,26 +60,17 @@ def main():
         "--models",
         nargs="+",
         default=None,
-        help="Only these model keys (run_experiments.MODEL_KEYS), e.g. tabpfn3 timesfm3 kumo_small "
-             "kumo_small_noweather; 'v8' = all models of v8 (run_experiments.V8_MODEL_KEYS); 'r1' / "
-             "'r1_expanding' = the revision (R1_MODEL_KEYS / R1_EXPANDING_KEYS). "
-             "Default: the 12 variants of the main run. Results go "
-             "into the same results files and checkpoint; completed experiments are skipped.",
+        help="Only these model keys (docs/USAGE.md, table), e.g. xgboost_direct tabpfn35t_calfix. "
+             "Default: the models of the paper (run_experiments.py, PAPER_MODEL_KEYS). "
+             "Completed experiments are skipped.",
     )
     args = parser.parse_args()
     if args.models is not None:
-        from run_experiments import MODEL_KEYS, V8_MODEL_KEYS, R1_MODEL_KEYS, R1_EXPANDING_KEYS, R1_REPEAT_KEYS
-        sets = {"v8": V8_MODEL_KEYS, "r1": R1_MODEL_KEYS, "r1_expanding": R1_EXPANDING_KEYS,
-                "r1_repeat": R1_REPEAT_KEYS}
-        expanded = []
-        for m in args.models:
-            for k in sets.get(m, [m]):
-                if k not in expanded:
-                    expanded.append(k)
-        args.models = expanded
-        unknown = [m for m in args.models if m not in MODEL_KEYS]
+        from run_experiments import APPENDIX_MODEL_KEYS, PAPER_MODEL_KEYS
+        args.models = list(dict.fromkeys(args.models))
+        unknown = [m for m in args.models if m not in PAPER_MODEL_KEYS + APPENDIX_MODEL_KEYS]
         if unknown:
-            parser.error(f"unknown model keys {unknown}; available: {MODEL_KEYS}")
+            parser.error(f"unknown model keys {unknown}; available: {PAPER_MODEL_KEYS + APPENDIX_MODEL_KEYS}")
 
     configs = get_configs()
     selected = {city: configs[city] for city in args.cities}

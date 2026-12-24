@@ -1,6 +1,6 @@
 """
-Unit tests of the recent-data builder (data/provenance/recent/build_recent_data.py) and the recent-data
-cities (forecasting/cities.py RECENT_CITIES, config_recent.py). No downloads.
+Unit tests of the data builder (data/provenance/recent/build_recent_data.py) and the
+cities (forecasting/cities.py, config_recent.py). No downloads.
 
 Run: pytest forecasting/testing/test_recent_data_unit.py
 """
@@ -53,15 +53,10 @@ def test_seasons_and_tfl_names():
     assert (a, b) == (pd.Timestamp("2023-12-01"), pd.Timestamp("2023-12-14"))
 
 
-def test_recent_cities_registered_but_not_default():
+def test_cities_registered():
     import cities
-    assert set(cities.RECENT_CITIES) == {"seoul_2024_2025", "london_2024_2025", "washington_2024_2025",
-                                         "philadelphia_2024_2025"}
-    assert cities.CITY_NAMES == ["seoul", "london", "washington"]
-    import re
-    text = (ROOT / "forecasting/cities.py").read_text()
-    assert re.findall(r'^    "([a-z_]+)": dict\(', text, flags=re.M) == ["seoul", "london", "washington"]  # job scripts
-    for city in cities.RECENT_CITIES:
+    assert cities.CITY_NAMES == ["seoul_2024_2025", "london_2024_2025", "washington_2024_2025"]
+    for city in cities.CITY_NAMES:
         c = cities.get_config(city)
         assert c.dataset_name == city and c.data_filename.endswith("_2024_2025_BikeData.csv")
         assert set(c.weather_degradation_mapping) <= set(c.weather_covariates)
@@ -125,19 +120,3 @@ def test_mixed_time_formats_are_all_counted():
     assert c[pd.Timestamp("2024-01-25 15:00")] == 3 and c[pd.Timestamp("2024-01-25 16:00")] == 1
     with pytest.raises(SystemExit):
         brd.hourly_counts(pd.Series(["2024-01-25 15:49:59"] * 10 + ["not a date"] * 5))
-
-
-
-def test_indego_trip_files_counted_once(tmp_path):
-    """Philadelphia: csv files and csv files inside zips, both time formats, each trip once."""
-    import zipfile
-    indego_trips, hourly_counts = brd.indego_trips, brd.hourly_counts
-    (tmp_path / "indego-trips-2024-q1.csv").write_text(
-        "trip_id,duration,start_time,end_time\n1,5,1/1/2024 0:05,1/1/2024 0:10\n2,5,1/1/2024 0:40,1/1/2024 0:50\n")
-    with zipfile.ZipFile(tmp_path / "indego-trips-2024-q2.zip", "w") as z:
-        z.writestr("indego-trips-2024-q2.csv",
-                   "trip_id,duration,start_time,end_time\n2,5,1/1/2024 0:40,1/1/2024 0:50\n3,5,2024-04-01 08:15:00,x\n")
-    trips = indego_trips(tmp_path)
-    assert sorted(trips.trip_id) == ["1", "2", "3"]
-    c = hourly_counts(trips.start_time)
-    assert c[pd.Timestamp("2024-01-01 00:00")] == 2 and c[pd.Timestamp("2024-04-01 08:00")] == 1

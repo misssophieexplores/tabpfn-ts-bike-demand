@@ -4,7 +4,7 @@ Code provenance for tuning files and results.
 Every tuning JSON and every results row records the git commit of the code that
 produced it, so each number in the paper can be traced to one code version.
 Tuning JSONs, aggregated results rows and the W&B config also record the
-versions of the forecasting libraries (incl. TimesFM in .timesfm_venv).
+versions of the forecasting libraries.
 
 git_dirty = True means tracked files had uncommitted changes when the run
 started; the commit then does not fully identify the code. Untracked files
@@ -28,14 +28,11 @@ from importlib import metadata
 from pathlib import Path
 
 _REPO_ROOT = Path(__file__).resolve().parents[1]
-_TIMESFM_PYTHON = _REPO_ROOT / ".timesfm_venv" / "bin" / "python"
-_KUMO_PYTHON = _REPO_ROOT / ".kumo_venv" / "bin" / "python"
-_TABPFN3_PYTHON = _REPO_ROOT / ".tabpfn3_venv" / "bin" / "python"
-_TIMESFM3_PYTHON = _REPO_ROOT / ".timesfm3_venv" / "bin" / "python"
+_TABPFN35_PYTHON = _REPO_ROOT / ".tabpfn35_venv" / "bin" / "python"
 
 # Libraries whose version changes forecasts (main environment)
 _LIBRARIES = [
-    "numpy", "pandas", "scikit-learn", "statsmodels", "pmdarima", "xgboost", "lightgbm",
+    "numpy", "pandas", "scikit-learn", "statsmodels", "pmdarima", "xgboost",
     "optuna", "prophet", "neuralprophet", "torch", "tabpfn", "tabpfn-time-series",
 ]
 
@@ -108,33 +105,18 @@ def _venv_package_version(python: Path, package: str):
         return None
 
 
-def _timesfm_version():
-    """timesfm version in the separate .timesfm_venv (None if not available)."""
-    return _venv_package_version(_TIMESFM_PYTHON, "timesfm")
-
-
 @lru_cache(maxsize=1)
 def get_library_versions() -> dict:
-    """{library: version or None if not installed}, plus python, timesfm and (if its venv exists) Kumo."""
+    """{library: version or None if not installed}, plus python and (if its venv exists) TabPFN-3.5."""
     versions = {"python": platform.python_version()}
     for lib in _LIBRARIES:
         try:
             versions[lib] = metadata.version(lib)
         except metadata.PackageNotFoundError:
             versions[lib] = None
-    versions["timesfm (.timesfm_venv)"] = _timesfm_version()
-    # Kumo Tabular: only when the Kumo environment exists, so that the library
-    # versions of runs without Kumo are unchanged
-    if _KUMO_PYTHON.exists():
-        versions["structured-data-models (.kumo_venv)"] = _venv_package_version(_KUMO_PYTHON, "structured-data-models")
-        versions["torch (.kumo_venv)"] = _venv_package_version(_KUMO_PYTHON, "torch")
-    # TabPFN-3 / TimesFM-3: likewise only when their environments exist
-    if _TABPFN3_PYTHON.exists():
-        versions["tabpfn-time-series (.tabpfn3_venv)"] = _venv_package_version(_TABPFN3_PYTHON, "tabpfn-time-series")
-        versions["tabpfn (.tabpfn3_venv)"] = _venv_package_version(_TABPFN3_PYTHON, "tabpfn")
-    if _TIMESFM3_PYTHON.exists():
-        versions["timesfm (.timesfm3_venv)"] = _venv_package_version(_TIMESFM3_PYTHON, "timesfm")
-        versions["torch (.timesfm3_venv)"] = _venv_package_version(_TIMESFM3_PYTHON, "torch")
+    if _TABPFN35_PYTHON.exists():
+        versions["tabpfn-time-series (.tabpfn35_venv)"] = _venv_package_version(_TABPFN35_PYTHON, "tabpfn-time-series")
+        versions["tabpfn (.tabpfn35_venv)"] = _venv_package_version(_TABPFN35_PYTHON, "tabpfn")
     return versions
 
 
@@ -223,7 +205,7 @@ def save_params_json(params: dict, output_file) -> Path:
 
 
 if __name__ == "__main__":
-    # On the laptop: match results from the cluster (git_commit = "code:...") to a commit
+    # Match results from the cluster (git_commit = "code:...") to a commit
     print(f"Code ID: {code_id()}")
     try:
         print(f"Commit:  {_git('rev-parse', 'HEAD')}"

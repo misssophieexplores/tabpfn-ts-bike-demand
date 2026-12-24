@@ -1,15 +1,14 @@
-"""Dataset figure of the paper (Figure 1): daily rentals per city, 2024-2025, with the evaluation year 2025,
+"""Dataset figure of the paper: daily rentals per city, 2024-2025, with the evaluation year 2025,
 the 91-day tuning period and the 91-day lookback window.
 
-    python analysis/figure_datasets.py --y25 [--out <file.pdf>]
+    python analysis/figure_datasets.py [--out <file.pdf>]
 
 Default output: results/figures/fig_datasets.pdf. It finds data/ itself (its own folder first, then
 each folder above).
 
 Daily rentals BEFORE imputation: the daily sum of the recorded hours. Hours with Functioning Day == "No"
 are the imputed hours; they are left out of the sum (Seoul: the system was closed, the original count is
-0; London, Washington: no record). Without --y25 the script draws the older 2011-2018 data, which the
-paper does not use.
+0; London, Washington: no record).
 """
 import sys
 from pathlib import Path
@@ -34,34 +33,21 @@ def find_up(start, rel):
 # Script: the folder of this file. Notebook (no __file__): the notebook's working folder.
 HERE = Path(__file__).resolve().parent if "__file__" in globals() else Path.cwd().resolve()
 DATA_DIR = find_up(HERE, "data/Seoul_2024_2025_BikeData.csv").parent
-Y25 = "--y25" in sys.argv[1:]
 if "--out" in sys.argv[1:]:
     OUT_FILE = Path(sys.argv[sys.argv.index("--out") + 1])
 else:
-    OUT_FILE = (find_up(HERE, "results") / "figures" / "fig_datasets.pdf" if Y25
-                else find_up(HERE, "results") / "figures" / "fig_datasets_2011_2018.pdf")
+    OUT_FILE = find_up(HERE, "results") / "figures" / "fig_datasets.pdf"
 
 # name, file, timestamp column, target column, panel title
 CITIES = [
-    ("Seoul", "SeoulBikeData.csv", "Date", "Rented Bike Count", "Seoul (Dec 2017 – Nov 2018)"),
-    ("London", "LondonBikeData.csv", "timestamp", "cnt", "London (Jan 2015 – Jan 2017)"),
-    ("Washington", "WashingtonBikeData.csv", "timestamp", "cnt", "Washington (Jan 2011 – Dec 2012)"),
+    ("Seoul", "Seoul_2024_2025_BikeData.csv", "timestamp", "cnt", "Seoul"),
+    ("London", "London_2024_2025_BikeData.csv", "timestamp", "cnt", "London"),
+    ("Washington", "Washington_2024_2025_BikeData.csv", "timestamp", "cnt", "Washington"),
 ]
-
-EVAL_HOURS = 5880      # last 5,880 h = 245 days
-TUNE_DAYS = 90
-LOOKBACK_DAYS = 30
-AXIS_DAYS = 731        # same time scale in every panel
-if Y25:
-    CITIES = [
-        ("Seoul", "Seoul_2024_2025_BikeData.csv", "timestamp", "cnt", "Seoul"),
-        ("London", "London_2024_2025_BikeData.csv", "timestamp", "cnt", "London"),
-        ("Washington", "Washington_2024_2025_BikeData.csv", "timestamp", "cnt", "Washington"),
-    ]
-    EVAL_HOURS = 8736  # last 364 days (52 weeks): 2 Jan - 31 Dec 2025
-    TUNE_DAYS = 91
-    LOOKBACK_DAYS = 91
-    AXIS_DAYS = LOOKBACK_DAYS + TUNE_DAYS + EVAL_HOURS // 24   # only the hours the design uses (no "Not used")
+EVAL_HOURS = 8736      # last 364 days (52 weeks): 2 Jan - 31 Dec 2025
+TUNE_DAYS = 91
+LOOKBACK_DAYS = 91
+AXIS_DAYS = LOOKBACK_DAYS + TUNE_DAYS + EVAL_HOURS // 24   # only the hours the design uses
 
 FIG_W, FIG_H = 6.5, 3.6  # inches (flat enough for text on the same page)
 
@@ -74,13 +60,10 @@ SWATCH_EDGE = "0.55"
 # tuning = PRGn green (0.72), evaluation = PRGn purple (0.42); lookback = grey + hatching.
 # Also separate in greyscale (L*: 97 / 79 / 89; lookback 72 + hatching) and for red-green colour blindness.
 PERIODS = [
-    ("Not used", dict(facecolor="#f6f7f6")),
     (f"First lookback window ({LOOKBACK_DAYS} days)", dict(facecolor="#b0b0b0", edgecolor="#5f5f5f", hatch="//////")),
     (f"Tuning period ({TUNE_DAYS} days)", dict(facecolor="#96d192")),
     (f"Evaluation period ({EVAL_HOURS // 24} days)", dict(facecolor="#eadbeb")),
 ]
-if Y25:   # the data before the first lookback window play no role in the design: not shown
-    PERIODS = PERIODS[1:]
 IMPUTED_LABEL = "Days with imputed hours"
 
 RC = {
@@ -160,12 +143,10 @@ def num(t):
 
 
 def draw_panel(ax, d, p, title):
-    bounds = ([] if Y25 else [p["start"]]) + [p["look"], p["tune"], p["eval"], p["end"]]
-    if Y25:
-        d = d[d.index >= p["look"]]   # y-axis scaled on the days shown
+    bounds = [p["look"], p["tune"], p["eval"], p["end"]]   # the data before play no role in the design: not shown
+    d = d[d.index >= p["look"]]   # y-axis scaled on the days shown
     for (label, style), a, b in zip(PERIODS, bounds[:-1], bounds[1:]):
-        if b > a:  # "Not used" is empty for Seoul
-            ax.axvspan(num(a), num(b), linewidth=0, zorder=0.5, **style)
+        ax.axvspan(num(a), num(b), linewidth=0, zorder=0.5, **style)
     for t in (p["look"], p["tune"], p["eval"]):
         ax.axvline(num(t), color="0.2", linewidth=0.7, linestyle=(0, (1, 1.5)), zorder=1.6)
 
@@ -196,7 +177,7 @@ def legend_handles():
 
 
 def report(city, h, d, p):
-    names = ["Not used", "First lookback window", "Tuning period", "Evaluation period"]
+    names = ["Before (not used)", "First lookback window", "Tuning period", "Evaluation period"]
     keys = ["start", "look", "tune", "eval", "end"]
     print(f"\n{city}: {h['ts'].min():%d %b %Y %H:%M} – {h['ts'].max():%d %b %Y %H:%M}, {len(h):,} h, "
           f"{int(h['imputed'].sum())} imputed h on {int((d['n_imputed'] > 0).sum())} days")
@@ -217,47 +198,23 @@ def main():
         loaded.append((city, title, h, daily_before_imputation(h), periods(h)))
 
     with mpl.rc_context(RC):
-        if Y25:   # every panel is full: the legend gets its own row below the panels
-            fig, axes_all = plt.subplots(len(loaded) + 1, 1, figsize=(FIG_W, FIG_H + 0.4),
-                                         height_ratios=[1] * len(loaded) + [0.28])
-            fig.subplots_adjust(left=0.12, right=0.955, top=0.96, bottom=0.02, hspace=0.62)
-            axes, leg_ax = axes_all[:-1], axes_all[-1]
-            leg_ax.axis("off")
-        else:
-            fig, axes = plt.subplots(len(loaded), 1, figsize=(FIG_W, FIG_H), layout="constrained")
+        # every panel is full: the legend gets its own row below the panels
+        fig, axes_all = plt.subplots(len(loaded) + 1, 1, figsize=(FIG_W, FIG_H + 0.8),
+                                     height_ratios=[1] * len(loaded) + [0.28])
+        fig.subplots_adjust(left=0.12, right=0.955, top=0.96, bottom=0.02, hspace=0.85)
+        axes, leg_ax = axes_all[:-1], axes_all[-1]
+        leg_ax.axis("off")
         for ax, (city, title, h, d, p) in zip(axes, loaded):
             draw_panel(ax, d, p, title)
         fig.align_ylabels(axes)
 
-        if Y25:   # every panel is full: legend below the panels
-            leg_ax.legend(handles=legend_handles(), loc="center", ncol=3, frameon=False, fontsize=7.5,
-                          handlelength=1.8, handleheight=1.0, columnspacing=1.2, handletextpad=0.6)
-            OUT_FILE.parent.mkdir(parents=True, exist_ok=True)
-            fig.savefig(OUT_FILE, format="pdf")
-            print(f"written {OUT_FILE.resolve()}")
-            for city, title, h, d, p in loaded:
-                report(city, h, d, p)
-            return fig
-        # Legend once, in the empty left part of the Seoul panel (Seoul covers only the right half).
-        ax0, (_, _, _, _, p0) = axes[0], loaded[0]
-        x0, x1 = ax0.get_xlim()
-        free = (num(p0["start"]) - x0) / (x1 - x0)
-        leg = ax0.legend(handles=legend_handles(), loc="center", bbox_to_anchor=(free / 2, 0.5),
-                         frameon=True, framealpha=1, edgecolor="0.75", fancybox=False, borderpad=0.6,
-                         handlelength=1.8, handleheight=1.0, labelspacing=0.45, handletextpad=0.6)
-        leg.get_frame().set_linewidth(0.5)
-
+        leg_ax.legend(handles=legend_handles(), loc="center", ncol=3, frameon=False, fontsize=7.5,
+                      handlelength=1.8, handleheight=1.0, columnspacing=1.2, handletextpad=0.6)
         OUT_FILE.parent.mkdir(parents=True, exist_ok=True)
         fig.savefig(OUT_FILE, format="pdf")
     print(f"written {OUT_FILE.resolve()}")
-
     for city, title, h, d, p in loaded:
         report(city, h, d, p)
-
-    if not Y25:   # older 2011-2018 data: Washington, late October 2012 (Hurricane Sandy)
-        d_wa = dict((c, dd) for c, _, _, dd, _ in loaded)["Washington"]
-        print("\nWashington, 26 Oct – 2 Nov 2012 (total = recorded hours only):")
-        print(d_wa.loc["2012-10-26":"2012-11-02", ["total", "n_imputed"]].astype(int).to_string())
     return fig
 
 

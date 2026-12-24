@@ -2,8 +2,8 @@
 Are the simulated weather forecast errors like real ones? (2024-2025 data, evaluation year 2025).
 
 Simulated: the errors the experiments add (degraded - observed) in the 168-hour test windows of 2025 (lead
-times 1-168 h), with the settings of the runs (fresh forecast, average error removed, only forecasts known
-at the issue time), for the repetition seeds (default 3 seeds).
+times 1-168 h), with the settings of the runs (fresh forecast, average error removed, only forecasts
+whose last lead time was valid by the issue time), for the repetition seeds (default 3 seeds).
 Real: the errors of the real ECMWF forecasts (forecast - reference) in the calibration file of each city.
   Temperature, humidity, wind: every run started in 2025, error at each lead time, (a) as forecast ("raw")
   and (b) with each lead time's average error removed ("bias removed", what the simulation assumes).
@@ -20,7 +20,8 @@ agreement is expected by construction; the informative checks are solar, precipi
 caps and bounds, and the size of the error in each lead-time range.
 
 Run from the repository root (seconds):  python forecasting/weather/nwp/compare_sim_vs_real.py
-Writes results/weather_validation/ (comparison.csv, report.md).
+Writes results/weather_validation/ (comparison.csv, report.md). The rows of the paper's table
+(table_weather_validation_rows.tex) are written by scale_factor_real_vs_sim.py, which runs after this script.
 """
 import json
 import os
@@ -107,17 +108,21 @@ def stats(x):
                 q05=np.quantile(x, .05), q50=np.quantile(x, .5), q95=np.quantile(x, .95))
 
 
-def table_rows(d):
-    """Rows of the paper's table of simulated / real errors (Appendix B): simulated / real per city."""
+def table_rows(d, tqw):
+    """LaTeX rows of simulated / real errors: simulated / real per city.
+    d: comparison.csv. tqw: scale_factor_tqw.csv, the MAE of temperature, humidity and wind; there the real errors
+    have their average error removed as in the simulation (mean of the candidate forecasts)."""
     cities = ["seoul_2024_2025", "london_2024_2025", "washington_2024_2025"]
     v = d.set_index(["city", "variable", "lead"])
-    blocks = [("Temperature, MAE (°C)", "dT", ["7-24", "49-168"], "MAE", lambda x: f"{x:.2f}"),
-              ("Humidity, MAE (pp)", "dRH", ["7-24", "49-168"], "MAE", lambda x: f"{x:.1f}"),
-              ("Wind speed, MAE (m/s)", "dWS", ["7-24", "49-168"], "MAE", lambda x: f"{x:.2f}"),
-              ("Solar radiation, relative MAE (daylight)", "solar_rel_MAE", ["7-24", "49-168"], "value", lambda x: f"{x:.2f}"),
-              ("Precipitation, wet hours forecast dry", "precip_missed_share", ["1-6", "7-24", "49-168"], "value",
+    q = tqw.set_index(["city", "var", "lead"])
+    all4 = [f"{lo}-{hi}" for lo, hi in BUCKETS]
+    blocks = [("Temperature, MAE (°C)", "dT", all4, "MAE", lambda x: f"{x:.2f}"),
+              ("Humidity, MAE (pp)", "dRH", all4, "MAE", lambda x: f"{x:.1f}"),
+              ("Wind speed, MAE (m/s)", "dWS", all4, "MAE", lambda x: f"{x:.2f}"),
+              ("Solar radiation, relative MAE (daylight)", "solar_rel_MAE", all4[1:], "value", lambda x: f"{x:.2f}"),
+              ("Precipitation, wet hours forecast dry", "precip_missed_share", all4, "value",
                lambda x: f"{100 * x:.0f}\\,\\%"),
-              ("Precipitation, forecast-wet hours that are dry", "precip_false_wet_share", ["1-6", "7-24", "49-168"],
+              ("Precipitation, forecast-wet hours that are dry", "precip_false_wet_share", all4,
                "value", lambda x: f"{100 * x:.0f}\\,\\%"),
               ("Visibility below the cap, SD of the log error", "visibility_log_sd_below_cap", ["all"], "value",
                lambda x: f"{x:.2f}")]
@@ -127,8 +132,12 @@ def table_rows(d):
         for lead in leads:
             cells = []
             for c in cities:
-                r = v.loc[(c, var, lead)]
-                sim, real = (r["sim_MAE"], r["real_MAE"]) if col == "MAE" else (r["sim_mean"], r["real_mean"])
+                if col == "MAE":
+                    r = q.loc[(c.split("_")[0], var, lead)]
+                    sim, real = r["sim"], r["real"]
+                else:
+                    r = v.loc[(c, var, lead)]
+                    sim, real = r["sim_mean"], r["real_mean"]
                 cells.append(f"{f(sim)} / {f(real)}")
             unit = "" if lead == "all" else "\\,h"
             L.append("\\quad " + lead.replace("-", "--") + unit + " & " + " & ".join(cells) + " \\\\")
@@ -199,7 +208,6 @@ def main():
         lines.append(f"| visibility, SD of log error below the cap | all | {lv.std():.2f} | {model.vis_below_sd_log:.2f} |")
         print(f"{city}: done", flush=True)
     pd.DataFrame(rows).to_csv(out / "comparison.csv", index=False)
-    (out / "table_weather_validation_rows.tex").write_text(table_rows(pd.DataFrame(rows)))
     (out / "report.md").write_text("\n".join(lines) + "\n")
     print("\n".join(lines))
     print(f"\nWritten to {out}/")

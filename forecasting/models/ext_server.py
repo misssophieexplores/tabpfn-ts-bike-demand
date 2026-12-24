@@ -1,8 +1,7 @@
 """
-Persistent server process in a separate virtual environment, shared by the
-TabPFN-3 and TimesFM-3 wrappers.
+Persistent server process in a separate virtual environment (TabPFN-3.5).
 
-Protocol (newline-delimited, as for the TimesFM 2.5 and Kumo servers):
+Protocol (newline-delimited):
     startup: READY|key=value|key=value...
     stdin:   <in_path>|<out_path>
     stdout:  OK|<out_path>   or   ERROR|<message>

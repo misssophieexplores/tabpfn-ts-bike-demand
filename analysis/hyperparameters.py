@@ -15,8 +15,7 @@ import json
 from pathlib import Path
 
 DIR = Path(__file__).resolve().parent.parent / "results" / "paper"
-# tuning files: results/paper/tuning (working repository) or results/tuning (publication copy)
-TUNING = DIR / "tuning" if (DIR / "tuning").is_dir() else DIR.parent / "tuning"
+TUNING = DIR.parent / "tuning"
 CITIES = ("seoul", "london", "washington")
 ROWS = [("ARIMA", "arima", ""), ("SARIMAX", "sarimax", "_clean_only"), ("SARIMAX\\_NC", "sarimax", "_no_weather"),
         ("SARIMAX\\_WO", "sarimax", "_weather_only"), ("Prophet", "prophet", "_clean_only"),

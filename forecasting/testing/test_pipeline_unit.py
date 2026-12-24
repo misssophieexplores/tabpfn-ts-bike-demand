@@ -4,6 +4,7 @@ tuning-vs-experiment consistency. Synthetic data only (no CSVs needed).
 
 Run with: pytest forecasting/testing/test_pipeline_unit.py -v
 """
+import os
 import sys
 from pathlib import Path
 
@@ -14,29 +15,29 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from config_seoul import get_config
+from synthetic_city import get_config
 from evaluation.cv import TimeSeriesCV
 from evaluation.metrics import MetricsCalculator as M
 
-N_HOURS = 8760  # one year, as Seoul (shortest dataset)
-COVS = ["Temperature", "Humidity", "Wind speed", "Dew point temperature",
-        "Solar Radiation", "precipitation_mm", "snow_depth_cm", "Visibility"]
+N_HOURS = 8760  # one year
+COVS = ["temperature_c", "humidity_percent", "wind_speed_ms", "dew_point_c",
+        "solar_radiation_wm2", "precipitation_mm", "snow_depth_cm", "visibility_km"]
 
 
 def make_df(n=N_HOURS, seed=0):
     rng = np.random.default_rng(seed)
-    ts = pd.date_range("2017-12-01", periods=n, freq="h")
+    ts = pd.date_range("2024-12-01", periods=n, freq="h")
     df = pd.DataFrame({
-        "Date": ts,
-        "Rented Bike Count": (500 + 400 * np.sin(2 * np.pi * ts.hour.values / 24)
+        "timestamp": ts,
+        "cnt": (500 + 400 * np.sin(2 * np.pi * ts.hour.values / 24)
                               + rng.normal(0, 50, n)).clip(0),
         "Functioning Day": "Yes",
-        "Holiday": (rng.random(n) < 0.03).astype(int),
-        "Seasons": (ts.month.values % 12) // 3,
+        "holiday": (rng.random(n) < 0.03).astype(int),
+        "season": (ts.month.values % 12) // 3,
     })
     for c in COVS:
         df[c] = rng.normal(size=n)
-    df["Solar Radiation"] = df["Solar Radiation"].abs()
+    df["solar_radiation_wm2"] = df["solar_radiation_wm2"].abs()
     df["precipitation_mm"] = df["precipitation_mm"].clip(0)
     df["snow_depth_cm"] = df["snow_depth_cm"].clip(0)
     return df
@@ -55,8 +56,8 @@ class TestCV:
         df = make_df()
         for train_df, test_df in TimeSeriesCV(config).split(df, 24, partial_last_fold=True):
             assert len(train_df) == config.n_train_samples
-            assert train_df["Date"].max() < test_df["Date"].min()
-            assert train_df["Date"].max() + pd.Timedelta(hours=1) == test_df["Date"].min()
+            assert train_df["timestamp"].max() < test_df["timestamp"].min()
+            assert train_df["timestamp"].max() + pd.Timedelta(hours=1) == test_df["timestamp"].min()
 
     def test_every_horizon_covers_the_evaluation_period(self, config):
         df = make_df()
@@ -64,35 +65,35 @@ class TestCV:
         cutoff = cv.get_cutoff_date(df)
         for h in config.horizons:
             splits = cv.split(df, h, partial_last_fold=True)
-            test_hours = pd.concat([t["Date"] for _, t in splits])
+            test_hours = pd.concat([t["timestamp"] for _, t in splits])
             assert len(splits) == cv.expected_n_folds(h)
             assert test_hours.is_unique
             assert len(test_hours) == cv.get_eval_hours()
             assert test_hours.min() == cutoff + pd.Timedelta(hours=1)
-            assert test_hours.max() == df["Date"].max()
+            assert test_hours.max() == df["timestamp"].max()
 
     def test_tuning_never_touches_the_evaluation_period(self, config):
         df = make_df()
         cv = TimeSeriesCV(config)
         cutoff = cv.get_cutoff_date(df)
-        tune_df = df[df["Date"] <= cutoff]
+        tune_df = df[df["timestamp"] <= cutoff]
         splits = cv.split(tune_df, config.tune_horizon)
-        assert len(splits) == config.tune_folds  # Seoul length: exactly 90 tune folds
+        assert len(splits) == config.tune_folds  # one year: exactly 90 tune folds
         for train_df, test_df in splits:
-            assert test_df["Date"].max() <= cutoff
-            assert train_df["Date"].max() <= cutoff
+            assert test_df["timestamp"].max() <= cutoff
+            assert train_df["timestamp"].max() <= cutoff
 
     def test_gap_is_reported(self, config, capsys):
         df = make_df().drop(index=range(2000, 2003))
         cv = TimeSeriesCV(config)
-        tune_df = df[df["Date"] <= cv.get_cutoff_date(df)]
+        tune_df = df[df["timestamp"] <= cv.get_cutoff_date(df)]
         cv.split(tune_df, 24)
         assert "WARNING: fold with test window" in capsys.readouterr().out
 
     def test_tune_and_search_folds(self, config):
         df = make_df()
         cv = TimeSeriesCV(config)
-        tune_df = df[df["Date"] <= cv.get_cutoff_date(df)].copy()
+        tune_df = df[df["timestamp"] <= cv.get_cutoff_date(df)].copy()
         splits = cv.split(tune_df, 24)
         assert cv.tune_fold_indices(splits) == list(range(90))
         # a fully imputed test day is not a tune fold
@@ -107,7 +108,7 @@ class TestCV:
         df = make_df()
         df.loc[2000:2010, "Functioning Day"] = "No"
         cv = TimeSeriesCV(config)
-        splits = cv.split(df[df["Date"] <= cv.get_cutoff_date(df)], 24)
+        splits = cv.split(df[df["timestamp"] <= cv.get_cutoff_date(df)], 24)
         info = cv.get_split_info(splits)
         expected = [int((t["Functioning Day"] == "No").sum()) for _, t in splits]
         assert info["test_imputed"].tolist() == expected
@@ -137,7 +138,7 @@ class TestMetrics:
         assert M.naive_scale(y_train, 24) > 10
         m = M.calculate_all(np.array([5.0]), np.array([7.0]), y_train, seasonal_period=168)
         assert m["MASE"] == pytest.approx(2.0)
-        # the default stays the daily scaling (tuning scripts, v7)
+        # the default stays the daily scaling (tuning scripts)
         assert M.calculate_all(np.array([5.0]), np.array([7.0]), y_train)["MASE"] == pytest.approx(
             2.0 / M.naive_scale(y_train, 24))
 
@@ -181,7 +182,7 @@ class TestMetrics:
         assert (out["win_rate"] == 1.0).all()
 
     def test_comparative_metrics_weekly_baseline_and_ablations(self):
-        # v8: baseline Seasonal_Naive_Weekly (clean_only only), broadcast to the
+        # baseline Seasonal_Naive_Weekly (clean_only only), broadcast to the
         # ablation scenarios degraded_x150 / degraded_x200
         r = self._results()
         r["model"] = r["model"].replace("Seasonal_Naive", "Seasonal_Naive_Weekly")
@@ -194,60 +195,12 @@ class TestMetrics:
         assert by.loc["degraded_x150", "win_rate"] == 1.0 and by.loc["degraded_x200", "win_rate"] == 0.0
         assert (out["n_tasks"] == 12).all()
         with pytest.raises(ValueError, match="not found"):
-            M.compute_comparative_metrics(r)                    # default baseline (v7) is absent
+            M.compute_comparative_metrics(r)                    # default baseline is absent
 
     def test_comparative_metrics_rejects_duplicates(self):
         r = self._results()
         with pytest.raises(ValueError):
             M.compute_comparative_metrics(pd.concat([r, r.iloc[[1]]]))
-
-
-# ----------------------------------------------------------------------
-# Tuning vs experiment consistency (XGBoost)
-# ----------------------------------------------------------------------
-@pytest.mark.parametrize("scenario", ["clean_only", "no_weather"])
-def test_xgboost_tuning_equals_experiment(config, scenario):
-    """tune_xgboost (no early stopping) and the experiment path
-    (build inputs with prepare_fold_inputs, XGBoostForecaster) must give
-    identical forecasts for the same parameters. no_weather: tuning with
-    --scenario no_weather and XGBoostForecaster_NoWeather (calendar features only)."""
-    pytest.importorskip("xgboost")
-    import tune_xgboost as tx
-    from models.ml_models import XGBoostForecaster, XGBoostForecaster_NoWeather
-    from run_experiments import prepare_fold_inputs
-    from weather.weather_processor import WeatherProcessor
-
-    df = make_df()
-    cfg_tune = get_config()
-    cfg_tune.weather_covariates = tx.select_covariates(cfg_tune, df, scenario)
-    cv = TimeSeriesCV(cfg_tune)
-    tune_df = df[df["Date"] <= cv.get_cutoff_date(df)]
-    train_df, test_df = cv.split(tune_df, 24)[-1]
-
-    params = {"objective": "reg:squarederror", "random_state": 42, "tree_method": "hist",
-              "n_jobs": 1, "n_estimators": 30, "max_depth": 4, "learning_rate": 0.1}
-
-    captured = {}
-    orig = tx.iterative_forecast
-    tx.iterative_forecast = lambda **kw: captured.setdefault("pred", orig(**kw))
-    try:
-        tx.evaluate_params_on_fold(train_df, test_df, cfg_tune, params, 24, 8000,
-                                   use_early_stopping=False)
-    finally:
-        tx.iterative_forecast = orig
-
-    cfg_exp = get_config()
-    cfg_exp.weather_covariates = COVS + ["Holiday", "Seasons"]  # as after load_and_prepare_data
-    model_cls = XGBoostForecaster_NoWeather if scenario == "no_weather" else XGBoostForecaster
-    model = model_cls(n_lags=24, **params)
-    y_train, X_train, _, X_test = prepare_fold_inputs(
-        cfg_exp, model, WeatherProcessor(cfg_exp), train_df, test_df, "clean_only", 24, 0
-    )
-    if scenario == "no_weather":
-        assert list(X_train.columns) == ["hour", "dayofweek", "month", "is_weekend"]
-    model.fit(y_train, X_train)
-    pred = model.predict(len(test_df), X_test)
-    np.testing.assert_allclose(pred, captured["pred"], rtol=0, atol=1e-9)
 
 
 # ----------------------------------------------------------------------
@@ -265,18 +218,11 @@ def test_tuning_output_dir_checked_before_tuning(tmp_path):
 def test_params_json_restorable_from_log(tmp_path, capsys):
     import json
     from provenance import save_params_json
-    out = save_params_json({"city": "seoul", "n_lags": 24}, tmp_path / "p.json")
+    out = save_params_json({"city": "seoul_2024_2025", "n_lags": 24}, tmp_path / "p.json")
     log = capsys.readouterr().out
     body = log.split("----- BEGIN PARAMS JSON p.json -----\n")[1].split("\n----- END PARAMS JSON p.json -----")[0]
     assert json.loads(body) == json.loads(out.read_text())
     assert "provenance" in json.loads(body)
-
-
-def test_empty_params_path_is_not_set(config):
-    import run_experiments as rx
-    config.xgb_noweather_params_file = ""
-    with pytest.raises(ValueError, match="not set"):
-        rx.build_models(config, keys=["xgboost_noweather"])
 
 
 # ----------------------------------------------------------------------
@@ -320,7 +266,7 @@ def test_trend_from_intercept_mapping():
 # SARIMAX selection: converged candidates only
 # ----------------------------------------------------------------------
 def _candidates():
-    # Seoul tuning file: lowest MAE did not converge on 48 of 90 folds
+    # lowest MAE did not converge on 48 of 90 folds
     def c(order, sorder, mae, nc):
         return {"order": order, "seasonal_order": sorder, "with_intercept": True, "trend": "c",
                 "status": "ok", "mae_mean": mae, "rmse_mean": mae * 1.3, "non_converged_folds": nc}
@@ -343,27 +289,6 @@ def test_sarimax_selection_requires_convergence():
     assert best["order"] == [2, 0, 2] and "no candidate converged" in rule
 
 
-def test_reselect_sarimax_keeps_tuning_fields():
-    pytest.importorskip("statsmodels")
-    from reselect_sarimax import reselect
-    source = {"city": "seoul", "scenario": "clean_only", "n_train_samples": 720,
-              "tuning_period": {"first_timestamp": "a", "last_timestamp": "b"},
-              "order": [2, 0, 2], "seasonal_order": [1, 0, 1, 24], "with_intercept": True,
-              "trend": "c", "covariates_used": ["Temperature", "Holiday"], "m": 24,
-              "tuning": {"best_tune_mae_mean": 92.15, "candidates": _candidates()},
-              "provenance": {"git_commit": "code:x", "git_dirty": None}}
-    p = reselect(source, "src.json")
-    assert (p["order"], p["seasonal_order"], p["trend"]) == ([2, 0, 0], [1, 0, 0, 24], "c")
-    assert p["tuning"]["best_tune_mae_mean"] == 94.05
-    for k in ("city", "scenario", "n_train_samples", "tuning_period", "covariates_used", "m"):
-        assert p[k] == source[k]
-    assert "provenance" not in p                      # save_params_json adds the current one
-    assert p["reselection"]["source_provenance"] == source["provenance"]
-    assert p["reselection"]["source_selection"]["order"] == [2, 0, 2]
-    with pytest.raises(ValueError, match="already a re-selected"):
-        reselect(p, "p.json")
-
-
 # ----------------------------------------------------------------------
 # Parallel folds (SARIMAX) give the same results as one after another
 # ----------------------------------------------------------------------
@@ -380,7 +305,7 @@ def test_parallel_folds_equal_sequential(scenario):
     from weather.weather_processor import WeatherProcessor
 
     cfg = get_config()
-    cfg.weather_covariates = COVS + ["Holiday", "Seasons"]  # as after load_and_prepare_data
+    cfg.weather_covariates = COVS + ["holiday", "season"]  # as after load_and_prepare_data
     splits = TimeSeriesCV(cfg).split(make_df(), 24, partial_last_fold=True)[:6]
     model = SARIMAXForecaster(order=(1, 0, 0), seasonal_order=(0, 0, 0, 24), trend="c")
     args = (cfg, model, WeatherProcessor(cfg))
@@ -399,3 +324,18 @@ def test_parallel_folds_equal_sequential(scenario):
 
 if __name__ == "__main__":
     pytest.main([__file__, "-v"])
+
+
+def test_weekly_seasonal_naive():
+    from models.statistical import SeasonalNaiveForecaster
+    y = np.arange(720.0)
+    m = SeasonalNaiveForecaster(seasonal_period=168, name="Seasonal_Naive_Weekly")
+    m.fit(y)
+    pred = m.predict(200)
+    np.testing.assert_array_equal(pred[:168], y[-168:])
+    np.testing.assert_array_equal(pred[168:], y[-168:-136])
+    assert m.name == "Seasonal_Naive_Weekly" and not m.use_covariates
+    assert SeasonalNaiveForecaster().name == "Seasonal_Naive"
+    cfg = get_config()
+    assert cfg.mase_seasonal_period == 168 and cfg.baseline_model == "Seasonal_Naive_Weekly"
+    assert cfg.results_version == os.environ["RESULTS_VERSION"]

@@ -1,12 +1,12 @@
 """
-LaTeX rows of the revision tables from the outputs of tables.py (no new numbers: only
+LaTeX rows tables from the outputs of tables.py (no new numbers: only
 formatting). Writes results/tables/tex/<table>.tex, one file per table body:
   ranking.tex          tab:cross_city_overall_ranking (observed weather: S1 and S3 variants)
   mae_rmse_city.tex    tab:mae_rmse_city
   mase_cross_city.tex  tab:mase_cross_city
   degradation_city.tex tab:degradation_city_all (S4 vs S3, % per city)
-  ci_by_horizon.tex    tab:ci_by_horizon (Table E.7: RQ comparisons, all and by horizon)
-  ci_by_city.tex       tab:ci_by_city (Table E.8: RQ comparisons, all and by city)
+  ci_by_horizon.tex    tab:ci_by_horizon (RQ comparisons, all and by horizon)
+  ci_by_city.tex       tab:ci_by_city (RQ comparisons, all and by city)
   gain_horizon.tex     tab:TabPFN_weather (S3 vs S1 by horizon)
   loss_horizon.tex     tab:degradation_horizon_top2 (S4 vs S3 by horizon)
 Run from the repository root after tables.py:
@@ -66,7 +66,7 @@ def main():
     L = []
     for i, x in r.iterrows():
         sk = "0.0 & ---" if x.family == SN else f"{neg(x.skill_pct)} & {ci(x.skill_ci_low, x.skill_ci_high)}"
-        note = rf"\textsuperscript{{a}}" if x.n_tasks < 12 else ""
+        note = r"\textsuperscript{a}" if x.n_tasks < 12 else ""
         L.append(f"{i + 1} & {name(x.family, x.scenario)}{note} & {x.sMAPE:.1f} & {x.MASE:.3f} & {sk} \\\\")
     (out / "ranking.tex").write_text("\n".join(L) + "\n")
     order = [(x.family, x.scenario) for x in r.itertuples()]
@@ -116,7 +116,7 @@ def main():
             ("RQ3", r"Difference, Tab\-PFN-TS minus XGBoost (points)", "difference gain S4: TabPFN-TS minus XGBoost (direct)"),
             ("RQ3", r"Tab\-PFN-TS vs.\ XGBoost, forecast weather", "TabPFN-TS vs XGBoost (direct), S4"),
             ("RQ3", r"Tab\-PFN-TS vs.\ XGBoost-TS, forecast weather", "TabPFN-TS vs XGBoost-TS, S4")]
-    # Tables E.7 (all and by horizon) and E.8 (all and by city): label row, then the values with the CI below
+    # CI tables (all and by horizon; all and by city): label row, then the values with the CI below
     for fn, scopes in (("ci_by_horizon.tex", SCOPES[:5]), ("ci_by_city.tex", ["all", *CITIES])):
         n = len(scopes)
         L, grp = [], None

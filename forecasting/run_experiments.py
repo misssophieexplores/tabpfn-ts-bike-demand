@@ -2,9 +2,8 @@
 Experiment runner with W&B logging and checkpointing.
 """
 import pandas as pd
-import numpy as np
 from pathlib import Path
-from typing import List, Dict, Optional
+from typing import List, Optional
 import warnings
 import json
 import os
@@ -12,23 +11,16 @@ import time
 from datetime import datetime
 from dotenv import load_dotenv
 import wandb
-import json
 
 
 warnings.filterwarnings('ignore')
 
 from config import ForecastConfig
-from features import prepare_xgboost_features
-from models.base import (BaseForecaster, HOLSEASON_KEY_SUFFIX, HOLSEASON_SCENARIO, WEATHERONLY_KEY_SUFFIX,
-                         WEATHERONLY_SCENARIO, uses_weather)
+from models.base import BaseForecaster, WEATHERONLY_KEY_SUFFIX, WEATHERONLY_SCENARIO, uses_weather
 from models.statistical import (SeasonalNaiveForecaster, ARIMAForecaster, SARIMAXForecaster, trend_from_intercept,
                                 SARIMAXForecaster_NoWeather, SARIMAXForecaster_WeatherOnly)
-from models.ml_models import (XGBoostForecaster, XGBoostForecaster_NoWeather, XGBoostForecaster_HolSeason,
-                              XGBoostForecaster_WeatherOnly)
 from models.tabpfn_pipeline_model import (TabPFNPipelineForecaster, TabPFNPipelineForecaster_NoWeather,
-                                          TabPFNPipelineForecaster_HolSeason, TabPFNPipelineForecaster_CalFix,
-                                          TabPFNPipelineForecaster_CalFix_NoWeather,
-                                          TabPFNPipelineForecaster_CalFix_HolSeason,
+                                          TabPFNPipelineForecaster_CalFix, TabPFNPipelineForecaster_CalFix_NoWeather,
                                           TabPFNPipelineForecaster_CalFix_WeatherOnly)
 from models.prophet_models import (ProphetForecaster, NeuralProphetForecaster, NeuralProphetForecaster_NoWeather,
                                    ProphetForecaster_Covariates, ProphetForecaster_WeatherOnly,
@@ -36,34 +28,13 @@ from models.prophet_models import (ProphetForecaster, NeuralProphetForecaster, N
 from evaluation.cv import TimeSeriesCV
 from evaluation.metrics import MetricsCalculator
 from weather.weather_processor import WeatherProcessor
-from features import add_time_features
-from models.timesfm_model import TimesFMForecaster, TimesFMForecaster_NoWeather
-from models.kumo_model import (KumoForecaster, KumoForecaster_NoWeather, KumoForecaster_HolSeason,
-                               KumoForecaster_CalFix, KumoForecaster_CalFix_NoWeather,
-                               KumoForecaster_CalFix_HolSeason)
-from models.kumo_settings import KUMO_SIZES, kumo_model_keys
-from models.tabpfn3_model import (TabPFN3Forecaster, TabPFN3Forecaster_NoWeather, TabPFN3Forecaster_HolSeason,
-                                  TabPFN35Forecaster, TabPFN35Forecaster_NoWeather, TabPFN35Forecaster_HolSeason,
-                                  TabPFN35Forecaster_CalFix, TabPFN35Forecaster_CalFix_NoWeather,
-                                  TabPFN35Forecaster_CalFix_HolSeason,
-                                  TabPFN35TableForecaster, TabPFN35TableForecaster_NoWeather,
-                                  TabPFN35TableForecaster_HolSeason, TabPFN35TableForecaster_CalFix,
-                                  TabPFN35TableForecaster_CalFix_NoWeather, TabPFN35TableForecaster_CalFix_HolSeason,
+from models.tabpfn3_model import (TabPFN35TableForecaster, TabPFN35TableForecaster_NoWeather,
+                                  TabPFN35TableForecaster_CalFix, TabPFN35TableForecaster_CalFix_NoWeather,
                                   TabPFN35TableForecaster_CalFix_WeatherOnly)
-from models.xgboost_ts_model import (XGBoostTSForecaster, XGBoostTSForecaster_NoWeather, XGBoostTSForecaster_HolSeason,
-                                     XGBoostTSForecaster_CalFix, XGBoostTSForecaster_CalFix_NoWeather,
-                                     XGBoostTSForecaster_CalFix_HolSeason, XGBoostTSForecaster_CalFix_WeatherOnly)
-from models.lightgbm_models import (LightGBMForecaster, LightGBMForecaster_NoWeather, LightGBMForecaster_HolSeason,
-                                    LightGBMTSForecaster, LightGBMTSForecaster_NoWeather,
-                                    LightGBMTSForecaster_HolSeason, LightGBMTSForecaster_CalFix,
-                                    LightGBMTSForecaster_CalFix_NoWeather, LightGBMTSForecaster_CalFix_HolSeason)
-from models.timesfm3_model import TimesFM3Forecaster, TimesFM3Forecaster_NoWeather
+from models.xgboost_ts_model import (XGBoostTSForecaster_CalFix, XGBoostTSForecaster_CalFix_NoWeather,
+                                     XGBoostTSForecaster_CalFix_WeatherOnly)
 from models.direct_models import (XGBoostDirectForecaster, XGBoostDirectForecaster_NoWeather,
-                                  XGBoostDirectForecaster_HolSeason, LightGBMDirectForecaster,
-                                  LightGBMDirectForecaster_NoWeather, LightGBMDirectForecaster_HolSeason,
-                                  XGBoostDirectForecaster_WeatherOnly, XGBoostPerLeadForecaster,
-                                  XGBoostPerLeadForecaster_NoWeather, XGBoostPerLeadForecaster_HolSeason,
-                                  XGBoostPerLeadForecaster_WeatherOnly)
+                                  XGBoostDirectForecaster_WeatherOnly)
 from provenance import get_code_version, get_library_versions, get_hardware_info
 # load_and_prepare_data lives in data_loading.py (light imports); imported from here by the tuning
 # scripts and tests
@@ -75,154 +46,53 @@ from fold_runner import prepare_fold_inputs, run_fold, run_folds_parallel, fold_
 # Load environment variables
 load_dotenv()
 
-# Lag of Seasonal_Naive_Weekly (hours), the baseline of skill_score / win_rate
-# comparisons since v8 (config.baseline_model; v7: Seasonal_Naive)
+# Lag of Seasonal_Naive_Weekly (hours), the baseline of skill_score / win_rate (config.baseline_model)
 WEEKLY_PERIOD = 168
 
-# Model keys accepted by build_models(), in paper order
-MODEL_KEYS = [
-    "seasonal_naive", "arima", "sarimax", "xgboost", "xgboost_noweather", "prophet",
-    "neuralprophet", "neuralprophet_noweather",
-    "tabpfn", "tabpfn_noweather", "timesfm", "timesfm_noweather",
-]
-# NVIDIA Kumo Tabular: kumo_small, kumo_small_noweather,
-# kumo_medium, ... Not part of main.py's default model list (DEFAULT_MODEL_KEYS):
-# run them with `main.py --models ...`, so that the experiments
-# already run are not touched.
-KUMO_MODEL_KEYS = kumo_model_keys()
-# TabPFN-3 and TimesFM-3: tabpfn3, tabpfn3_noweather, timesfm3,
-# timesfm3_noweather. Same rule as Kumo: not in the default list, run with --models
-# (slurm/submit_extra.sh).
-V3_MODEL_KEYS = ["tabpfn3", "tabpfn3_noweather", "timesfm3", "timesfm3_noweather"]
-# XGBoost on the TabPFN-TS feature table (xgboost_ts_model.py); tuned with tune_xgboost_ts.py
-XGB_TS_MODEL_KEYS = ["xgboost_ts", "xgboost_ts_noweather"]
-# LightGBM (v8): with the XGBoost features (lagged demand + calendar features;
-# tune_lightgbm.py) and on the TabPFN-TS feature table (tune_lightgbm_ts.py)
-LGB_MODEL_KEYS = ["lightgbm", "lightgbm_noweather", "lightgbm_ts", "lightgbm_ts_noweather"]
-# Direct multi-step XGBoost / LightGBM (v8; direct_models.py, tune_direct.py): lagged
-# demand + calendar features like XGBoost, but all forecast hours at once (lead as feature)
-DIRECT_MODEL_KEYS = ["xgboost_direct", "xgboost_direct_noweather", "lightgbm_direct", "lightgbm_direct_noweather"]
-# Weekly seasonal naive (lag 168, v8): baseline of MASE, win rate and skill score
+# Weekly seasonal naive (lag 168): SNaive of the paper
 WEEKLY_NAIVE_KEY = "seasonal_naive_weekly"
-# Holiday + season, no weather (not part of this paper): the models
-# with only the holiday and season columns as covariates. Model name = weather
-# variant + "_HolSeason". clean_only only (degraded skipped). Same rule as Kumo: not
-# in the default list, run with --models. XGBoost, XGBoost_TS, LightGBM and
-# LightGBM_TS tuned with --scenario holiday_season.
-HOLSEASON_MODEL_KEYS = (
-    [k + HOLSEASON_KEY_SUFFIX for k in ("tabpfn", "tabpfn3", "xgboost", "xgboost_ts")]
-    + [f"kumo_{size}{HOLSEASON_KEY_SUFFIX}" for size in KUMO_SIZES]
-    + [k + HOLSEASON_KEY_SUFFIX for k in ("lightgbm", "lightgbm_ts")]
-    + [k + HOLSEASON_KEY_SUFFIX for k in ("xgboost_direct", "lightgbm_direct")]
-)
-DEFAULT_MODEL_KEYS = list(MODEL_KEYS)
-# Models on the TabPFN-TS features with corrected calendar features (models/calendar_fix.py):
-# TabPFN (v2.5), Kumo (each size), XGBoost_TS, LightGBM_TS, each with weather, _noweather
-# and _holseason. Not TabPFN3: TabPFN-TS-3 is fine-tuned on the library's encoding. The _TS
-# models use parameters tuned on the corrected features (tune_*_ts.py --calfix, params files
-# <prefix>_calfix_best_params_*). Run with --models (slurm/submit_extra.sh groups <family>_calfix,
-# or calfix for all).
-CALFIX_FAMILIES = ["tabpfn"] + [f"kumo_{size}" for size in KUMO_SIZES] + ["xgboost_ts", "lightgbm_ts"]
-_CALFIX_CLASSES = {
-    "tabpfn": (TabPFNPipelineForecaster_CalFix, TabPFNPipelineForecaster_CalFix_NoWeather,
-               TabPFNPipelineForecaster_CalFix_HolSeason),
-    "kumo": (KumoForecaster_CalFix, KumoForecaster_CalFix_NoWeather, KumoForecaster_CalFix_HolSeason),
-    "xgboost_ts": (XGBoostTSForecaster_CalFix, XGBoostTSForecaster_CalFix_NoWeather,
-                   XGBoostTSForecaster_CalFix_HolSeason),
-    "lightgbm_ts": (LightGBMTSForecaster_CalFix, LightGBMTSForecaster_CalFix_NoWeather,
-                    LightGBMTSForecaster_CalFix_HolSeason),
-}
-_CALFIX_SCENARIOS = ("clean_only", "no_weather", HOLSEASON_SCENARIO)
-_CALFIX_PARAMS = {"xgboost_ts": "xgb_params", "lightgbm_ts": "lgb_params"}   # params-file key
-CALFIX_MODEL_KEYS = [f"{fam}_calfix{suffix}" for fam in CALFIX_FAMILIES
-                     for suffix in ("", "_noweather", HOLSEASON_KEY_SUFFIX)]
-# TabPFN-3.5 (tabpfn-time-series 1.4.0 defaults; own environment .tabpfn35_venv): released and
-# corrected calendar encoding, each with weather, _noweather and _holseason
-TABPFN35_CLASSES = {
-    "tabpfn35": TabPFN35Forecaster, "tabpfn35_noweather": TabPFN35Forecaster_NoWeather,
-    "tabpfn35" + HOLSEASON_KEY_SUFFIX: TabPFN35Forecaster_HolSeason,
-    "tabpfn35_calfix": TabPFN35Forecaster_CalFix, "tabpfn35_calfix_noweather": TabPFN35Forecaster_CalFix_NoWeather,
-    "tabpfn35_calfix" + HOLSEASON_KEY_SUFFIX: TabPFN35Forecaster_CalFix_HolSeason,
-    # TabPFN-3.5 on the shared feature table (the features of Kumo-TS and LGBM-TS): the MAIN TabPFN-TS
-    "tabpfn35t": TabPFN35TableForecaster, "tabpfn35t_noweather": TabPFN35TableForecaster_NoWeather,
-    "tabpfn35t" + HOLSEASON_KEY_SUFFIX: TabPFN35TableForecaster_HolSeason,
+# TabPFN models (zero-shot, no tuning files). "_calfix" = corrected calendar encoding (models/calendar_fix.py)
+TABPFN_CLASSES = {
+    # TabPFN-3.5: TabPFN-TS of the paper
     "tabpfn35t_calfix": TabPFN35TableForecaster_CalFix,
     "tabpfn35t_calfix_noweather": TabPFN35TableForecaster_CalFix_NoWeather,
-    "tabpfn35t_calfix" + HOLSEASON_KEY_SUFFIX: TabPFN35TableForecaster_CalFix_HolSeason,
-    # revision, S2 (weather only): "_weatheronly" = WEATHERONLY_KEY_SUFFIX (defined in models.base)
-    "tabpfn35t_calfix_weatheronly": TabPFN35TableForecaster_CalFix_WeatherOnly,
+    "tabpfn35t_calfix" + WEATHERONLY_KEY_SUFFIX: TabPFN35TableForecaster_CalFix_WeatherOnly,
+    "tabpfn35t": TabPFN35TableForecaster,
+    "tabpfn35t_noweather": TabPFN35TableForecaster_NoWeather,
+    # TabPFN-2.5 (appendix)
+    "tabpfn_calfix": TabPFNPipelineForecaster_CalFix,
+    "tabpfn_calfix_noweather": TabPFNPipelineForecaster_CalFix_NoWeather,
+    "tabpfn_calfix" + WEATHERONLY_KEY_SUFFIX: TabPFNPipelineForecaster_CalFix_WeatherOnly,
+    "tabpfn": TabPFNPipelineForecaster,
+    "tabpfn_noweather": TabPFNPipelineForecaster_NoWeather,
 }
-MODEL_KEYS = (MODEL_KEYS + list(TABPFN35_CLASSES) + V3_MODEL_KEYS + XGB_TS_MODEL_KEYS + KUMO_MODEL_KEYS + HOLSEASON_MODEL_KEYS
-              + LGB_MODEL_KEYS + [WEEKLY_NAIVE_KEY] + DIRECT_MODEL_KEYS + CALFIX_MODEL_KEYS)
-# Models of v8, each with weather, without weather and with holiday +
-# season only: TabPFN (v2.5), TabPFN3, Kumo (all sizes), XGBoost (recursive, from
-# v7), XGBoost_Direct, LightGBM_Direct, XGBoost_TS, LightGBM_TS; plus the baseline
-# Seasonal_Naive_Weekly. The recursive LightGBM is not part of v8 (its keys still
-# work with --models). `main.py --models v8` runs these.
-V8_FAMILIES = ["tabpfn", "tabpfn3"] + [f"kumo_{size}" for size in KUMO_SIZES] + [
-    "xgboost", "xgboost_direct", "lightgbm_direct", "xgboost_ts", "lightgbm_ts"]
-# Expanding training window (TRAIN_WINDOW=expanding; not used in this paper):
-# LGBM-lag (LightGBM_Direct) and LGBM-TS (LightGBM_TS_CalFix), each in three variants,
-# plus the weekly seasonal naive (unchanged by the window; a check of the MASE scale).
-# Foundation models (TabPFN v2.5, TabPFN-3, TabPFN-3.5, Kumo; released and corrected encoding): in an
-# expanding run their context is the last config.fm_context_h hours (FM_CONTEXT_H; 0 = whole history)
-_FM_CONTEXT_KEYS = [k for k in MODEL_KEYS if k.startswith(("tabpfn", "kumo_"))]
-EXPANDING_MODEL_KEYS = [WEEKLY_NAIVE_KEY] + [
-    k for fam in ("lightgbm_direct", "lightgbm_ts_calfix", "lightgbm_ts", "xgboost_direct")
-    for k in (fam, fam + "_noweather", fam + HOLSEASON_KEY_SUFFIX)] + _FM_CONTEXT_KEYS
-V8_MODEL_KEYS = [WEEKLY_NAIVE_KEY] + [
-    k for fam in V8_FAMILIES for k in (fam, fam + "_noweather", fam + HOLSEASON_KEY_SUFFIX)]
-
-# ---------------------------------------------------------------------------
-# Protocol of the paper (PROTOCOL=paper1r; runs: run_paper_experiments.sh)
-# ---------------------------------------------------------------------------
-# Covariate variants: key suffix -> tuning scenario
-VARIANT_SCENARIOS = {"": "clean_only", "_noweather": "no_weather", HOLSEASON_KEY_SUFFIX: HOLSEASON_SCENARIO,
-                     WEATHERONLY_KEY_SUFFIX: WEATHERONLY_SCENARIO}
-# The XGBoost variants of the revision, with parameters tuned at each horizon:
-# family key -> (params-file prefix, params key in the file, uses n_lags, class per variant suffix)
+# Covariate variants of the XGBoost models: key suffix -> tuning scenario
+VARIANT_SCENARIOS = {"": "clean_only", "_noweather": "no_weather", WEATHERONLY_KEY_SUFFIX: WEATHERONLY_SCENARIO}
+# The XGBoost models, with parameters tuned at each horizon:
+# family key = params-file prefix -> (uses n_lags, class per variant suffix)
 PER_HORIZON_FAMILIES = {
-    "xgboost": ("xgboost", "xgb_params", True, {
-        "": XGBoostForecaster, "_noweather": XGBoostForecaster_NoWeather,
-        HOLSEASON_KEY_SUFFIX: XGBoostForecaster_HolSeason, WEATHERONLY_KEY_SUFFIX: XGBoostForecaster_WeatherOnly}),
-    "xgboost_direct": ("xgboost_direct", "xgb_params", True, {
+    "xgboost_direct": (True, {
         "": XGBoostDirectForecaster, "_noweather": XGBoostDirectForecaster_NoWeather,
-        HOLSEASON_KEY_SUFFIX: XGBoostDirectForecaster_HolSeason,
         WEATHERONLY_KEY_SUFFIX: XGBoostDirectForecaster_WeatherOnly}),
-    # direct, one model per lead time (textbook direct strategy); xgboost_direct = one model, lead as feature
-    "xgboost_perlead": ("xgboost_perlead", "xgb_params", True, {
-        "": XGBoostPerLeadForecaster, "_noweather": XGBoostPerLeadForecaster_NoWeather,
-        HOLSEASON_KEY_SUFFIX: XGBoostPerLeadForecaster_HolSeason,
-        WEATHERONLY_KEY_SUFFIX: XGBoostPerLeadForecaster_WeatherOnly}),
-    "xgboost_ts_calfix": ("xgboost_ts_calfix", "xgb_params", False, {
+    "xgboost_ts_calfix": (False, {
         "": XGBoostTSForecaster_CalFix, "_noweather": XGBoostTSForecaster_CalFix_NoWeather,
-        HOLSEASON_KEY_SUFFIX: XGBoostTSForecaster_CalFix_HolSeason,
         WEATHERONLY_KEY_SUFFIX: XGBoostTSForecaster_CalFix_WeatherOnly}),
 }
-PER_HORIZON_KEYS = {fam + suffix: (fam, suffix) for fam, (_, _, _, classes) in PER_HORIZON_FAMILIES.items()
+PER_HORIZON_KEYS = {fam + suffix: (fam, suffix) for fam, (_, classes) in PER_HORIZON_FAMILIES.items()
                     for suffix in classes}
-WEATHERONLY_MODEL_KEYS = ["tabpfn_calfix" + WEATHERONLY_KEY_SUFFIX] + [
-    fam + WEATHERONLY_KEY_SUFFIX for fam in PER_HORIZON_FAMILIES]
-MODEL_KEYS = MODEL_KEYS + [k for k in dict.fromkeys(list(WEATHERONLY_MODEL_KEYS) + list(PER_HORIZON_KEYS))
-                           if k not in MODEL_KEYS]
-_EXPANDING_FAMILIES = list(PER_HORIZON_FAMILIES)
-# All models of the revision (main.py --models r1): the paper-1 models, TabPFN with the corrected
-# calendar encoding (as in the paper), the three XGBoost variants tuned per horizon, each covariate
-# variant (none, holiday + season, weather only, all), and the weekly seasonal naive as extra baseline
-R1_MODEL_KEYS = (["seasonal_naive", WEEKLY_NAIVE_KEY, "arima", "sarimax", "prophet",
-                  "neuralprophet", "neuralprophet_noweather"]
-                 + [f"tabpfn_calfix{s}" for s in VARIANT_SCENARIOS]
-                 + [fam + s for fam in PER_HORIZON_FAMILIES for s in VARIANT_SCENARIOS])
-# Expanding-window sensitivity of the revision: TabPFN and the three XGBoost variants
-R1_EXPANDING_KEYS = ([f"tabpfn_calfix{s}" for s in ("", "_noweather")]
-                     + [fam + s for fam in _EXPANDING_FAMILIES for s in ("", "_noweather")])
-# Seed repetitions 1, 2 (REPETITION): the stochastic models the comparisons rest on, every covariate
-# variant (Seasonal Naive, ARIMA, SARIMAX and Prophet are deterministic; NeuralProphet runs in all three
-# repetitions, see run_paper_experiments.sh)
-R1_REPEAT_KEYS = ([f"tabpfn_calfix{s}" for s in VARIANT_SCENARIOS]
-                  + [fam + s for fam in PER_HORIZON_FAMILIES for s in VARIANT_SCENARIOS])
-EXPANDING_MODEL_KEYS = EXPANDING_MODEL_KEYS + [k for k in R1_EXPANDING_KEYS if k not in EXPANDING_MODEL_KEYS]
-_FM_CONTEXT_KEYS = _FM_CONTEXT_KEYS + [k for k in WEATHERONLY_MODEL_KEYS if k.startswith("tabpfn")]
+# The models of the paper (default of main.py), as in run_paper_experiments.sh; the appendix models: main.py --models
+PAPER_MODEL_KEYS = [
+    "tabpfn35t_calfix", "tabpfn35t_calfix_noweather", "tabpfn35t_calfix_weatheronly",
+    "xgboost_direct", "xgboost_direct_noweather", "xgboost_direct_weatheronly",
+    "xgboost_ts_calfix", "xgboost_ts_calfix_noweather", "xgboost_ts_calfix_weatheronly",
+    "seasonal_naive", WEEKLY_NAIVE_KEY, "arima", "sarimax", "sarimax_noweather", "sarimax_weatheronly",
+    "prophet", "prophet_covariates", "prophet_weatheronly",
+    "neuralprophet", "neuralprophet_noweather", "neuralprophet_weatheronly"]
+# Appendix: TabPFN-2.5, and both TabPFN versions with the calendar encoding as released
+APPENDIX_MODEL_KEYS = ["tabpfn_calfix", "tabpfn_calfix_weatheronly", "tabpfn_calfix_noweather", "tabpfn",
+                       "tabpfn_noweather", "tabpfn35t", "tabpfn35t_noweather"]
+# Model keys accepted by build_models()
+MODEL_KEYS = PAPER_MODEL_KEYS + APPENDIX_MODEL_KEYS
 
 
 def tuning_params_glob(config: ForecastConfig, prefix: str, scenario: str, horizon: Optional[int] = None) -> str:
@@ -235,34 +105,30 @@ def tuning_params_glob(config: ForecastConfig, prefix: str, scenario: str, horiz
 
 def horizon_params(config: ForecastConfig, prefix: str, scenario: str, horizon: int) -> tuple:
     """(params dict, path) of the newest per-horizon tuning file, checked: provenance, city, scenario,
-    horizon, training window, corrected encoding (_calfix) and covariates."""
+    horizon, history length, corrected encoding (_calfix) and covariates."""
     pattern = tuning_params_glob(config, prefix, scenario, horizon)
     found = sorted(Path("results/tuning").glob(pattern))
     if not found:
-        raise ValueError(f"No params file results/tuning/{pattern}: run slurm/tune.sh "
-                         f"(tuning at horizon {horizon} h)")
+        raise ValueError(f"No params file results/tuning/{pattern}: tune at horizon "
+                         f"{horizon} h first (forecasting/models/tuning/)")
     path = str(found[-1])
-    cfg = _load_params(path, "per-horizon params file", "Re-tune with slurm/tune.sh.")
+    cfg = _load_params(path, "per-horizon params file", "Re-tune.")
     tuned_h = cfg.get("tuning", {}).get("tune_horizon")
     if (cfg.get("city"), cfg.get("scenario"), tuned_h) != (config.dataset_name, scenario, int(horizon)):
         raise ValueError(f"{path} was tuned for {cfg.get('city')}, {cfg.get('scenario')}, {tuned_h} h; "
                          f"expected {config.dataset_name}, {scenario}, {horizon} h")
-    if cfg.get("train_window", "rolling") != config.train_window:
-        raise ValueError(f"{path} was tuned with train_window '{cfg.get('train_window', 'rolling')}', "
-                         f"the experiment uses '{config.train_window}' (TRAIN_WINDOW).")
     if prefix.endswith("_calfix") and cfg.get("calfix") is not True:
         raise ValueError(f"{path} was not tuned on the corrected calendar features (no 'calfix': true).")
-    if not config.expanding and int(cfg.get("history_hours") or 720) != config.history_hours:
+    if int(cfg.get("history_hours") or 720) != config.history_hours:
         raise ValueError(f"{path} was tuned with {cfg.get('history_hours') or 720} hours of history, the "
                          f"experiment uses {config.history_hours} (TRAIN_HOURS).")
-    if prefix.startswith(("xgboost_direct", "lightgbm_direct")):
+    if prefix.startswith("xgboost_direct"):
         from models.direct_models import origin_stride
         if int(cfg.get("origin_stride_h") or 1) != origin_stride():
             raise ValueError(f"{path} was tuned with training origins every {cfg.get('origin_stride_h') or 1} h, "
                              f"the experiment uses {origin_stride()} h (DIRECT_ORIGIN_STRIDE).")
     wp = WeatherProcessor(config)
     expected = {"clean_only": wp.get_weather_columns("clean_only"), "no_weather": [],
-                HOLSEASON_SCENARIO: wp.get_holiday_season_columns(),
                 WEATHERONLY_SCENARIO: [c for c in wp.get_weather_columns("clean_only")
                                        if c not in wp.get_holiday_season_columns()]}[scenario]
     if list(cfg.get("covariates_used") or []) != list(expected):
@@ -272,8 +138,8 @@ def horizon_params(config: ForecastConfig, prefix: str, scenario: str, horizon: 
 
 
 def apply_model_seed(model: BaseForecaster) -> BaseForecaster:
-    """MODEL_SEED (seed repetitions): the random_state of the XGBoost models (LightGBM, TabPFN, Kumo
-    and NeuralProphet read MODEL_SEED themselves). Unset = the tuned random_state (42)."""
+    """MODEL_SEED (seed repetitions): the random_state of the XGBoost models (TabPFN and
+    NeuralProphet read MODEL_SEED themselves). Unset = the tuned random_state (42)."""
     seed = os.environ.get("MODEL_SEED")
     if seed:
         for attr in ("xgb_params", "params"):
@@ -287,19 +153,18 @@ def _per_horizon_model(config: ForecastConfig, key: str) -> BaseForecaster:
     """Model of a PER_HORIZON_KEYS key whose parameters are tuned at each horizon: the returned
     model carries horizon_factory = {horizon: function returning a new model with that horizon's
     parameters}; run_single_experiment uses it. All files are checked here, before any run starts."""
-    fam, suffix = PER_HORIZON_KEYS[key]
-    prefix, params_key, has_lags, classes = PER_HORIZON_FAMILIES[fam]
+    prefix, suffix = PER_HORIZON_KEYS[key]
+    has_lags, classes = PER_HORIZON_FAMILIES[prefix]
     cls, scenario = classes[suffix], VARIANT_SCENARIOS[suffix]
     horizons = [h for h in config.horizons if not config.only_horizons or h in config.only_horizons]
     factory = {}
     for h in horizons:
-        # PARAMS_HORIZON: one tuned horizon's parameters for every horizon (expanding sensitivity)
-        cfg, path = horizon_params(config, prefix, scenario, config.params_horizon or h)
+        cfg, path = horizon_params(config, prefix, scenario, h)
 
         def make(cfg=cfg, path=path, h=h):
-            m = cls(n_lags=cfg["n_lags"], **cfg[params_key]) if has_lags else cls(**cfg[params_key])
-            m.tuned_params_file, m.tuned_horizon = path, config.params_horizon or h
-            return _configure_for_window(config, key, apply_model_seed(m))
+            m = cls(n_lags=cfg["n_lags"], **cfg["xgb_params"]) if has_lags else cls(**cfg["xgb_params"])
+            m.tuned_params_file, m.tuned_horizon = path, h
+            return apply_model_seed(m)
         factory[h] = make
     model = factory[horizons[0]]()
     model.horizon_factory = factory
@@ -322,8 +187,6 @@ COV_STAT_KEYS = {"sarimax_noweather": ("sarimax", "no_weather"),
                  "prophet_weatheronly": ("prophet", WEATHERONLY_SCENARIO)}
 STAT_KEYS.update({k: (None, prefix) for k, (prefix, _) in COV_STAT_KEYS.items()})
 _STAT_SCENARIO.update({k: scen for k, (_, scen) in COV_STAT_KEYS.items()})
-MODEL_KEYS = MODEL_KEYS + [k for k in COV_STAT_KEYS if k not in MODEL_KEYS]
-R1_MODEL_KEYS = R1_MODEL_KEYS + list(COV_STAT_KEYS)
 
 
 def _stat_model(key: str, cfg: dict) -> BaseForecaster:
@@ -365,8 +228,7 @@ def stat_horizon_params(config: ForecastConfig, key: str, horizon: int) -> tuple
         pattern = f"{prefix}_best_params_{config.dataset_name}{scen}_{config.window_tag()}{htag}_2*.json"
         found = sorted(Path("results/tuning").glob(pattern))
         if not found:
-            raise ValueError(f"No params file results/tuning/{pattern}: tune with TUNE_HORIZON={horizon} "
-                             f"(slurm/run_experiments.sh y25_stat_perh)")
+            raise ValueError(f"No params file results/tuning/{pattern}: tune with TUNE_HORIZON={horizon}")
         path = str(found[-1])
     cfg = _load_params(path, attr or prefix, "Run its tuning script.")
     got = (cfg.get("city"), cfg.get("scenario", _STAT_SCENARIO.get(key)), int(cfg.get("tune_horizon", 24)))
@@ -390,7 +252,7 @@ def _stat_per_horizon_model(config: ForecastConfig, key: str) -> BaseForecaster:
         def make(cfg=cfg, path=path, h=h):
             m = _stat_model(key, cfg)
             m.tuned_params_file, m.tuned_horizon = path, h
-            return _configure_for_window(config, key, apply_model_seed(m))
+            return apply_model_seed(m)
         factory[h] = make
     model = factory[horizons[0]]()
     model.horizon_factory, model.same_as_24h = factory, same
@@ -406,21 +268,6 @@ def _stat_settings(key: str, cfg: dict) -> tuple:
     if key.startswith("prophet"):
         return tuple(sorted(cfg["prophet_params"].items()))
     return cfg["n_lags"], tuple(sorted(cfg["neuralprophet_params"].items()))
-
-
-def _configure_for_window(config: ForecastConfig, key: str, m: BaseForecaster) -> BaseForecaster:
-    """Settings of the expanding training window (whole history for the TS feature models and the
-    foundation models; refit interval of the direct lag models). No change in rolling runs."""
-    if config.expanding:
-        from models.ts_features import NO_CONTEXT_LIMIT
-        if isinstance(m, XGBoostTSForecaster):          # incl. LightGBM_TS(_CalFix): whole history
-            m.max_context_length = NO_CONTEXT_LIMIT
-        if key in _FM_CONTEXT_KEYS:                     # foundation models: last fm_context_h hours
-            m.context_h = int(config.fm_context_h) or None
-            m.max_context_length = NO_CONTEXT_LIMIT     # no further cut inside the library
-        if config.refit_every_h > 0 and isinstance(m, XGBoostDirectForecaster):   # incl. LightGBM_Direct
-            m.refit_every = int(config.refit_every_h)
-    return m
 
 
 from contextlib import contextmanager
@@ -478,250 +325,35 @@ def _load_params(path: Optional[str], field: str, how_to_create: str) -> dict:
     return params
 
 
-# Params-file field of the city config per (file prefix, tuning scenario), for the
-# models whose params file may be left unset (None = newest file in results/tuning)
-_NEWEST_PARAMS_FIELDS = {
-    ("xgboost_ts", "clean_only"): "xgb_ts_params_file",
-    ("xgboost_ts", "no_weather"): "xgb_ts_noweather_params_file",
-    ("xgboost_ts", HOLSEASON_SCENARIO): "xgb_ts_holseason_params_file",
-    ("xgboost", HOLSEASON_SCENARIO): "xgb_holseason_params_file",
-    ("lightgbm", "clean_only"): "lgb_params_file",
-    ("lightgbm", "no_weather"): "lgb_noweather_params_file",
-    ("lightgbm", HOLSEASON_SCENARIO): "lgb_holseason_params_file",
-    ("lightgbm_ts", "clean_only"): "lgb_ts_params_file",
-    ("lightgbm_ts", "no_weather"): "lgb_ts_noweather_params_file",
-    ("lightgbm_ts", HOLSEASON_SCENARIO): "lgb_ts_holseason_params_file",
-    ("xgboost_direct", "clean_only"): "xgb_direct_params_file",
-    ("xgboost_direct", "no_weather"): "xgb_direct_noweather_params_file",
-    ("xgboost_direct", HOLSEASON_SCENARIO): "xgb_direct_holseason_params_file",
-    ("lightgbm_direct", "clean_only"): "lgb_direct_params_file",
-    ("lightgbm_direct", "no_weather"): "lgb_direct_noweather_params_file",
-    ("lightgbm_direct", HOLSEASON_SCENARIO): "lgb_direct_holseason_params_file",
-    # _CalFix models, tuned on the corrected calendar features (tune_*_ts.py --calfix)
-    **{(f"{p}_calfix", sc): f"{p}_calfix_{sc}_params_file"
-       for p in ("xgboost_ts", "lightgbm_ts") for sc in ("clean_only", "no_weather", HOLSEASON_SCENARIO)},
-}
-_TUNING_SCRIPTS = {"xgboost_ts": ("XGBoost_TS", "tune_xgboost_ts.py", "slurm/tune_xgboost_ts.sh"),
-                   "xgboost": ("XGBoost", "tune_xgboost.py", None),
-                   "lightgbm": ("LightGBM", "tune_lightgbm.py", "slurm/tune_lightgbm.sh lightgbm"),
-                   "lightgbm_ts": ("LightGBM_TS", "tune_lightgbm_ts.py", "slurm/tune_lightgbm.sh lightgbm_ts"),
-                   "xgboost_direct": ("XGBoost_Direct", "tune_direct.py --library xgboost", "slurm/tune_direct.sh"),
-                   "lightgbm_direct": ("LightGBM_Direct", "tune_direct.py --library lightgbm", "slurm/tune_direct.sh"),
-                   "xgboost_ts_calfix": ("XGBoost_TS_CalFix", "tune_xgboost_ts.py --calfix", "slurm/tune_calfix.sh"),
-                   "lightgbm_ts_calfix": ("LightGBM_TS_CalFix", "tune_lightgbm_ts.py --calfix", "slurm/tune_calfix.sh")}
-
-
-def tuned_params_path(config: ForecastConfig, prefix: str, scenario: str) -> tuple:
-    """
-    (path, field) of the params file of a tuned model: the file named in the city
-    config (field), else the newest
-    results/tuning/<prefix>_best_params_<city>_<scenario>_<n_train>_*.json.
-    Also used by testing/preflight.py.
-    """
-    field = _NEWEST_PARAMS_FIELDS[(prefix, scenario)]
-    path = getattr(config, field, None)
-    if not path:
-        label, script, job = _TUNING_SCRIPTS[prefix]
-        pattern = tuning_params_glob(config, prefix, scenario)   # not the per-horizon files *_h<H>_*
-        found = sorted(Path("results/tuning").glob(pattern))
-        if not found:
-            raise ValueError(f"No {label} params file results/tuning/{pattern}: run "
-                             f"`python forecasting/models/tuning/{script} --scenario {scenario}`"
-                             + (f" (sbatch {job})" if job else ""))
-        path = str(found[-1])
-        print(f"{label} ({scenario}, {config.dataset_name}): params file {path}", flush=True)
-    return path, field
-
-
-def _newest_params(config: ForecastConfig, prefix: str, scenario: str) -> dict:
-    """Params of a model in _NEWEST_PARAMS_FIELDS (see tuned_params_path), checked:
-    provenance, city and scenario; holiday_season also the covariates (holiday, season)."""
-    path, field = tuned_params_path(config, prefix, scenario)
-    cfg = _load_params(path, field, f"Run {_TUNING_SCRIPTS[prefix][1]}.")
-    if cfg.get("scenario") != scenario or cfg.get("city") != config.dataset_name:
-        raise ValueError(f"{path} was tuned for city '{cfg.get('city')}', scenario '{cfg.get('scenario')}', "
-                         f"not '{config.dataset_name}', '{scenario}'.")
-    if cfg.get("train_window", "rolling") != config.train_window:
-        raise ValueError(f"{path} was tuned with train_window '{cfg.get('train_window', 'rolling')}', "
-                         f"the experiment uses '{config.train_window}' (TRAIN_WINDOW).")
-    if config.log_run_info and prefix.startswith("lightgbm") and "objectives_searched" not in cfg.get("tuning", {}):
-        raise ValueError(f"{path} was tuned without the loss search (L2 only); re-tune (slurm/run_expanding_all.sh).")
-    if (config.log_run_info and prefix.startswith("lightgbm")
-            and cfg.get("tuning", {}).get("trial_scoring") != "refit_full_history"):
-        raise ValueError(f"{path} was tuned with the early-stopped model scoring the trials (not a refit on the "
-                         "whole history); move it away and re-tune (slurm/run_expanding_all.sh).")
-    if prefix.endswith("_calfix") and cfg.get("calfix") is not True:
-        raise ValueError(f"{path} was not tuned on the corrected calendar features (no 'calfix': true).")
-    if scenario == HOLSEASON_SCENARIO:
-        expected = WeatherProcessor(config).get_holiday_season_columns()
-        if list(cfg.get("covariates_used") or []) != expected:
-            raise ValueError(f"{path} was tuned with covariates {cfg.get('covariates_used')}, "
-                             f"the experiment uses {expected}.")
-    return cfg
-
-
-def _xgb_ts_params(config: ForecastConfig, scenario: str) -> dict:
-    """
-    Params of XGBoost_TS (scenario clean_only) / XGBoost_TS_NoWeather (no_weather) /
-    XGBoost_TS_HolSeason (holiday_season): the file named in the city config, else the
-    newest results/tuning/xgboost_ts_best_params_<city>_<scenario>_<n_train>_*.json.
-    """
-    return _newest_params(config, "xgboost_ts", scenario)
-
-
-# Model key -> (params-file prefix, tuning scenario, model class) of the LightGBM and
-# direct models (params from the newest file, see _newest_params)
-_NEWEST_MODELS = {
-    "lightgbm": ("lightgbm", "clean_only", LightGBMForecaster),
-    "lightgbm_noweather": ("lightgbm", "no_weather", LightGBMForecaster_NoWeather),
-    "lightgbm" + HOLSEASON_KEY_SUFFIX: ("lightgbm", HOLSEASON_SCENARIO, LightGBMForecaster_HolSeason),
-    "lightgbm_ts": ("lightgbm_ts", "clean_only", LightGBMTSForecaster),
-    "lightgbm_ts_noweather": ("lightgbm_ts", "no_weather", LightGBMTSForecaster_NoWeather),
-    "lightgbm_ts" + HOLSEASON_KEY_SUFFIX: ("lightgbm_ts", HOLSEASON_SCENARIO, LightGBMTSForecaster_HolSeason),
-    # direct multi-step: params key in the file per library
-    "xgboost_direct": ("xgboost_direct", "clean_only", XGBoostDirectForecaster),
-    "xgboost_direct_noweather": ("xgboost_direct", "no_weather", XGBoostDirectForecaster_NoWeather),
-    "xgboost_direct" + HOLSEASON_KEY_SUFFIX: ("xgboost_direct", HOLSEASON_SCENARIO, XGBoostDirectForecaster_HolSeason),
-    "lightgbm_direct": ("lightgbm_direct", "clean_only", LightGBMDirectForecaster),
-    "lightgbm_direct_noweather": ("lightgbm_direct", "no_weather", LightGBMDirectForecaster_NoWeather),
-    "lightgbm_direct" + HOLSEASON_KEY_SUFFIX: ("lightgbm_direct", HOLSEASON_SCENARIO,
-                                               LightGBMDirectForecaster_HolSeason),
-}
-
-
-def _newest_model(config: ForecastConfig, key: str) -> BaseForecaster:
-    """LightGBM / direct model of key with the params of the newest (or configured) params
-    file, checked like the XGBoost_TS files (see _newest_params)."""
-    prefix, scenario, cls = _NEWEST_MODELS[key]
-    cfg = _newest_params(config, prefix, scenario)
-    if prefix == "xgboost_direct":
-        return cls(n_lags=cfg["n_lags"], **cfg["xgb_params"])
-    if prefix in ("lightgbm", "lightgbm_direct"):
-        return cls(n_lags=cfg["n_lags"], **cfg["lgb_params"])
-    return cls(**cfg["lgb_params"])
-
-
-def _calfix_model(config: ForecastConfig, key: str) -> BaseForecaster:
-    """Model of a CALFIX_MODEL_KEYS key (e.g. 'kumo_large_calfix_noweather')."""
-    fam, variant = key.split("_calfix")
-    i = {"": 0, "_noweather": 1, HOLSEASON_KEY_SUFFIX: 2}[variant]
-    if fam.startswith("kumo_"):
-        return _CALFIX_CLASSES["kumo"][i](fam.split("_", 1)[1])
-    cls = _CALFIX_CLASSES[fam][i]
-    if fam in _CALFIX_PARAMS:
-        return cls(**_newest_params(config, f"{fam}_calfix", _CALFIX_SCENARIOS[i])[_CALFIX_PARAMS[fam]])
-    return cls()
-
-
 def build_models(config: ForecastConfig, keys: Optional[List[str]] = None) -> List[BaseForecaster]:
     """
-    Build the forecasters with the tuned parameters from the params files named
-    in the city config. Single source of truth for run_weather_baseline.py,
-    run_experiments.main() and the tests. keys=None builds DEFAULT_MODEL_KEYS (the 12 variants of the
-    main run, without Kumo, TabPFN-3, TimesFM-3, XGBoost_TS and the _HolSeason variants);
-    only the params files of the requested models are read.
-    Checked here: provenance present, and the scenario of
-    xgb_noweather_params_file. City, n_train_samples, tuning period and the
-    other scenarios are checked by testing/preflight.py.
+    Build the forecasters with the tuned parameters of results/tuning. Single source of truth for
+    run_weather_baseline.py, the verification and the tests. keys=None builds PAPER_MODEL_KEYS; only the
+    params files of the requested models are read (checked: provenance, city, scenario, horizon, history).
     """
     if config is None:          # models without params files only (the tests)
         config = ForecastConfig()
-    keys = list(DEFAULT_MODEL_KEYS) if keys is None else list(keys)
+    keys = list(PAPER_MODEL_KEYS) if keys is None else list(keys)
     unknown = [k for k in keys if k not in MODEL_KEYS]
     if unknown:
         raise ValueError(f"Unknown model keys {unknown}; available: {MODEL_KEYS}")
-    if config.expanding:
-        not_allowed = [k for k in keys if k not in EXPANDING_MODEL_KEYS]
-        if not_allowed:
-            raise ValueError(f"train_window='expanding' is only for {EXPANDING_MODEL_KEYS}; "
-                             f"not for {not_allowed}")
 
     models = []
     for key in keys:
-        if config.per_horizon_tuning and key in PER_HORIZON_KEYS:
-            models.append(_per_horizon_model(config, key))      # revision: tuned per horizon
-            continue
-        if key == "tabpfn_calfix" + WEATHERONLY_KEY_SUFFIX:
-            models.append(TabPFNPipelineForecaster_CalFix_WeatherOnly())
-            continue
-        if key in PER_HORIZON_KEYS and (key.endswith(WEATHERONLY_KEY_SUFFIX) or key.startswith("xgboost_perlead")):
-            raise ValueError(f"{key}: the weather-only and per-lead XGBoost variants are tuned per horizon only; "
-                             "run them with PROTOCOL=paper1r")
-        if key == "seasonal_naive":
+        if key in PER_HORIZON_KEYS:
+            models.append(_per_horizon_model(config, key))
+        elif key in TABPFN_CLASSES:
+            models.append(TABPFN_CLASSES[key]())
+        elif key == "seasonal_naive":
             models.append(SeasonalNaiveForecaster(seasonal_period=config.seasonal_period))
         elif key == WEEKLY_NAIVE_KEY:
             models.append(SeasonalNaiveForecaster(seasonal_period=WEEKLY_PERIOD, name="Seasonal_Naive_Weekly"))
-        elif key in TABPFN35_CLASSES:
-            models.append(TABPFN35_CLASSES[key]())
-        elif key in _NEWEST_MODELS:
-            models.append(_newest_model(config, key))
-        elif key in CALFIX_MODEL_KEYS:
-            models.append(_calfix_model(config, key))
-        elif key in STAT_KEYS and config.stat_per_horizon:
+        elif config.stat_per_horizon:
             models.append(_stat_per_horizon_model(config, key))
         elif key in COV_STAT_KEYS:
             raise ValueError(f"{key} is tuned per horizon only: run it with STAT_PER_HORIZON=1")
-        elif key in ("arima", "sarimax"):
-            models.append(_stat_model(key, _load_params(getattr(config, STAT_KEYS[key][0]), STAT_KEYS[key][0],
-                                                        "Run its tuning script.")))
-        elif key == "xgboost":
-            cfg = _load_params(config.xgb_params_file, "xgb_params_file", "Run tune_xgboost.py.")
-            models.append(XGBoostForecaster(n_lags=cfg["n_lags"], **cfg["xgb_params"]))
-        elif key == "xgboost_noweather":
-            cfg = _load_params(config.xgb_noweather_params_file, "xgb_noweather_params_file",
-                               "Run tune_xgboost.py --scenario no_weather for this city first.")
-            if cfg.get("scenario") != "no_weather":
-                raise ValueError(f"config.xgb_noweather_params_file = {config.xgb_noweather_params_file} "
-                                 f"was tuned with scenario '{cfg.get('scenario')}', not 'no_weather'.")
-            models.append(XGBoostForecaster_NoWeather(n_lags=cfg["n_lags"], **cfg["xgb_params"]))
-        elif key in ("prophet", "neuralprophet", "neuralprophet_noweather"):
-            cfg = _load_params(getattr(config, STAT_KEYS[key][0]), STAT_KEYS[key][0], "Run its tuning script.")
-            if key == "neuralprophet_noweather" and cfg.get("scenario") != "no_weather":
-                raise ValueError(f"{getattr(config, STAT_KEYS[key][0])} was tuned with scenario "
-                                 f"'{cfg.get('scenario')}', not 'no_weather'.")
-            models.append(_stat_model(key, cfg))
-        elif key == "tabpfn":
-            models.append(TabPFNPipelineForecaster())
-        elif key == "tabpfn_noweather":
-            models.append(TabPFNPipelineForecaster_NoWeather())
-        elif key == "timesfm":
-            models.append(TimesFMForecaster())
-        elif key == "timesfm_noweather":
-            models.append(TimesFMForecaster_NoWeather())
-        elif key == "xgboost_ts":
-            models.append(XGBoostTSForecaster(**_xgb_ts_params(config, "clean_only")["xgb_params"]))
-        elif key == "xgboost_ts_noweather":
-            models.append(XGBoostTSForecaster_NoWeather(**_xgb_ts_params(config, "no_weather")["xgb_params"]))
-        elif key == "tabpfn3":
-            models.append(TabPFN3Forecaster())
-        elif key == "tabpfn3_noweather":
-            models.append(TabPFN3Forecaster_NoWeather())
-        elif key == "timesfm3":
-            models.append(TimesFM3Forecaster())
-        elif key == "timesfm3_noweather":
-            models.append(TimesFM3Forecaster_NoWeather())
-        # Holiday + season variants (not part of this paper)
-        elif key == "tabpfn" + HOLSEASON_KEY_SUFFIX:
-            models.append(TabPFNPipelineForecaster_HolSeason())
-        elif key == "tabpfn3" + HOLSEASON_KEY_SUFFIX:
-            models.append(TabPFN3Forecaster_HolSeason())
-        elif key == "xgboost" + HOLSEASON_KEY_SUFFIX:
-            cfg = _newest_params(config, "xgboost", HOLSEASON_SCENARIO)
-            models.append(XGBoostForecaster_HolSeason(n_lags=cfg["n_lags"], **cfg["xgb_params"]))
-        elif key == "xgboost_ts" + HOLSEASON_KEY_SUFFIX:
-            models.append(XGBoostTSForecaster_HolSeason(**_xgb_ts_params(config, HOLSEASON_SCENARIO)["xgb_params"]))
-        elif key in HOLSEASON_MODEL_KEYS:   # kumo_<size>_holseason
-            size = key.split("_")[1]
-            assert size in KUMO_SIZES and key == f"kumo_{size}{HOLSEASON_KEY_SUFFIX}"
-            models.append(KumoForecaster_HolSeason(size))
-        elif key in KUMO_MODEL_KEYS:
-            size = key.split("_")[1]
-            assert size in KUMO_SIZES
-            models.append(KumoForecaster_NoWeather(size) if key.endswith("_noweather")
-                          else KumoForecaster(size))
-    for key, m in zip(keys, models):
-        if not hasattr(m, "horizon_factory"):           # per-horizon models: done in their factory
-            _configure_for_window(config, key, apply_model_seed(m))
+        else:       # ARIMA, SARIMAX, Prophet, NeuralProphet with the settings of the 24-h tuning
+            models.append(_stat_model(key, stat_horizon_params(config, key, 24)[0]))
     return models
 
 
@@ -814,8 +446,8 @@ class ForecastingExperiment:
             os.replace(tmp, self.checkpoint_file)
     
 
-    def _revision_columns(self, model) -> dict:
-        """Run information of the revision rows: protocol, repetition, seeds, the tuning file
+    def _run_info_columns(self, model) -> dict:
+        """Run information rows: protocol, repetition, seeds, the tuning file
         and horizon of the parameters, and where the run ran (runtimes are comparable only on the
         same hardware; gpu = the GPU torch sees, None = CPU only)."""
         return {
@@ -844,7 +476,7 @@ class ForecastingExperiment:
         model: BaseForecaster,
         df: pd.DataFrame,
         horizon: int,
-        weather_scenario: str = "all_weather",
+        weather_scenario: str = "clean_only",
         verbose: bool = True
     ) -> Optional[tuple]:
         """
@@ -858,8 +490,8 @@ class ForecastingExperiment:
             Full dataset
         horizon : int
             Forecast horizon in hours
-        weather_scenario : str, default='all_weather'
-            Weather scenario: 'all_weather', 'clean_only', or a degraded
+        weather_scenario : str, default='clean_only'
+            Weather scenario: 'clean_only' or a degraded
             scenario (a key of config.degradation_scales)
         verbose : bool, default=True
             Print progress messages
@@ -872,8 +504,7 @@ class ForecastingExperiment:
         """
 
         # Skip if model doesn't use weather covariates and scenario is degraded
-        # ('degraded' or a noise-magnitude sensitivity scenario). uses_weather() =
-        # use_covariates, except for the holiday + season variants (also skipped).
+        # (degraded, degraded_x150, degraded_x200)
         if not uses_weather(model) and self.config.is_degraded(weather_scenario):
             if verbose:
                 print(f"[SKIP] {model.name} | h={horizon} | {weather_scenario} "
@@ -962,7 +593,7 @@ class ForecastingExperiment:
         # completed run has all folds (n_failed_folds = 0; the column is kept
         # for schema compatibility).
         if len(fold_results) == 0:
-            print(f" [FAILED] All folds failed")
+            print(" [FAILED] All folds failed")
             return None
         n_failed_folds = expected_folds - len(fold_results)
         if n_failed_folds > 0:
@@ -983,9 +614,8 @@ class ForecastingExperiment:
             'model': model.name,
             'horizon': horizon,
             'weather_scenario': weather_scenario,
-            **({'train_window': self.config.train_window,
-                'refit_every_h': self.config.refit_every_h} if self.config.log_run_info else {}),
-            **(self._revision_columns(model) if self.config.protocol == "paper1r" else {}),
+            **({'train_window': 'rolling'} if self.config.log_run_info else {}),
+            **(self._run_info_columns(model) if self.config.protocol == "paper1r" else {}),
             'model_uses_covariates': model.use_covariates,
             'degradation_seed': self.config.degradation_seed,
             'degradation_model': self.config.degradation_label(),
@@ -1255,71 +885,3 @@ def compute_and_log_comparative_metrics(config, log_wandb=True):
         print("\nComparative metrics vs", config.baseline_model)
         print(comparative_df[['model', 'weather_scenario', 'n_tasks', 'win_rate', 'skill_score']].to_string(index=False))
     return comparative_df
-
-
-def main(config: Optional[ForecastConfig] = None):
-    """
-    Main execution. Without a config, the city is taken from --city:
-        python forecasting/run_experiments.py --city {seoul,washington,london}
-    Runs every scenario in config.weather_scenarios (all_weather included)
-    under the run name baseline_models_{version}. Not used for the v7 paper
-    runs: use main.py (run_weather_baseline.main()).
-    """
-    if config is None:
-        import argparse
-        parser = argparse.ArgumentParser(description="Run all baseline experiments for one city")
-        parser.add_argument("--city", type=str, required=True,
-                            choices=__import__("cities").ALL_CITY_NAMES)
-        args = parser.parse_args()
-        from cities import get_config
-        config = get_config(args.city)
-
-    df, dataset_name = load_and_prepare_data(config)
-    if config.dataset_name is None:
-        config.dataset_name = dataset_name
-    if config.experiment_name is None or config.experiment_name.startswith("None"):
-        config.experiment_name = f"{config.dataset_name}_{config.results_version}"
-
-    models = build_models(config)
-
-    experiment = ForecastingExperiment(
-        config=config,
-        output_dir=config.output_dir,
-        experiment_name=f"baseline_models_{config.results_version}"
-    )
-
-    try:
-        results_df = experiment.run_all_experiments(models, df, verbose=True)
-
-        print("\n" + "="*70)
-        print("RESULTS SUMMARY")
-        print("="*70)
-        print("\nBy Model:")
-        print(results_df.groupby('model')[['MAE_mean', 'RMSE_mean', 'MASE_mean']].mean().round(2))
-        print("\nBy Horizon:")
-        print(results_df.groupby('horizon')[['MAE_mean', 'RMSE_mean', 'MASE_mean']].mean().round(2))
-
-        experiment.save_results(results_df)
-        
-    except KeyboardInterrupt:
-        print("\n\nInterrupted - Progress saved to checkpoint")
-        raise
-    except Exception as e:
-        import traceback
-        error_log_path = Path(config.output_dir) / f"errors_{config.results_version}.log"
-        error_log_path.parent.mkdir(exist_ok=True)
-        print(f"\n[FAILED] {config.dataset_name}: {e}")
-        print(f"  See {error_log_path} for details")
-        with open(error_log_path, "a") as f:
-            f.write(f"\n{'='*80}\n")
-            f.write(f"[{datetime.now().strftime('%Y-%m-%d %H:%M:%S')}] FAILED: {config.dataset_name}\n")
-            f.write(f"{'='*80}\n")
-            traceback.print_exc(file=f)
-        raise
-    finally:
-        experiment.finish()
-
-
-
-if __name__ == "__main__":
-    main()
