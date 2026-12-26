@@ -14,7 +14,6 @@ effect of the feature engineering (XGBoost_TS vs XGBoost_Direct with lagged dema
   XGBoostTSForecaster_CalFix_NoWeather    -> "XGBoost_TS_CalFix_NoWeather"    (temporal features only)
   XGBoostTSForecaster_CalFix_WeatherOnly  -> "XGBoost_TS_CalFix_WeatherOnly"  (+ weather, no holiday or season)
 
-needs_datetime = True: run_experiments attaches a real DatetimeIndex to X_train/X_test.
 The whole fit happens in predict() (the feature table needs the forecast timestamps);
 fit() only stores the data, so the recorded runtime is in predict_time.
 """
@@ -54,7 +53,7 @@ class XGBoostTSForecaster_CalFix(BaseForecaster):
     def fit(self, y_train: np.ndarray, X_train: Optional[pd.DataFrame] = None) -> None:
         if X_train is None or not isinstance(X_train.index, pd.DatetimeIndex):
             raise ValueError(f"{self.name} requires X_train with a DatetimeIndex "
-                             "(needs_datetime is handled in run_experiments)")
+                             "(needs_datetime is handled in fold_runner.py)")
         y_train = np.asarray(y_train, dtype=float)
         if not np.all(np.isfinite(y_train)):
             raise ValueError("y_train contains NaN/inf")

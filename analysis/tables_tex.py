@@ -1,6 +1,6 @@
 """
-LaTeX rows tables from the outputs of tables.py (no new numbers: only
-formatting). Writes results/tables/tex/<table>.tex, one file per table body:
+LaTeX rows of the tables from the outputs of tables.py (no new numbers: only
+formatting). Writes <--dir>/tex/<table>.tex, one file per table body:
   ranking.tex          tab:cross_city_overall_ranking (observed weather: S1 and S3 variants)
   mae_rmse_city.tex    tab:mae_rmse_city
   mase_cross_city.tex  tab:mase_cross_city
@@ -53,7 +53,7 @@ def main():
     ap.add_argument("--dir", default="results/tables")
     a = ap.parse_args()
     D = Path(a.dir); out = D / "tex"; out.mkdir(parents=True, exist_ok=True)
-    # outputs written before the renaming (e.g. 7 Dec) call the seasonal naive "Seasonal Naive (weekly)"
+    # outputs written before the renaming call the seasonal naive "Seasonal Naive (weekly)"
     old = "Seasonal Naive (weekly)"
     comp = pd.read_csv(D / "comparisons.csv")
     comp["comparison"] = comp.comparison.str.replace(old, SN, regex=False)

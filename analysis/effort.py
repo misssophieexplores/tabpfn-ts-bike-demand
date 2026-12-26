@@ -1,10 +1,9 @@
 """Computational effort of the models: forecasting and tuning times.
 
-Inputs (all in results/paper/, committed):
-  timing/timing_cpu.csv, timing/timing_gpu.csv   runtime measurement (forecasting/timing_benchmark.py,
-                                                         cluster jobs 9795 and 8626); timing_cpu_add.csv
-                                                         (SARIMAX_NC, Prophet with all covariates) if present
-  tuning/*.json                                          the tuning files used by the evaluation (newest per
+Inputs (in results/paper/; the tuning files in results/tuning/):
+  timing/timing_cpu.csv, timing/timing_gpu.csv, timing/timing_cpu_add.csv (if present)
+                                                         runtimes (forecasting/timing_benchmark.py)
+  ../tuning/*.json                                       the tuning files used by the evaluation (newest per
                                                          model, city, covariate set and horizon)
   tuning_starts.csv                                  start time of every tuning search, from the logs
 
@@ -15,13 +14,8 @@ search in its log. A model gets a tuning time only if every search of every city
 start line; otherwise n/a (tuned partly on another computer).
 
     python analysis/effort.py                 # table rows -> results/paper/effort.*
-    python analysis/effort.py extract-starts <grep output of the server> <grep output of the second machine>
-
-The grep outputs for extract-starts come from (run in the repository on each machine):
-    grep -rHaE '\\| CPUs [0-9]+ \\||^20[0-9-]{8} [0-9:]{8} tuning ' logs/
 """
 import re
-import sys
 from datetime import datetime
 from pathlib import Path
 
@@ -57,42 +51,8 @@ ROWS = {
 T = lambda s: datetime.strptime(s, "%Y-%m-%d %H:%M:%S")  # noqa: E731
 
 
-def extract_starts(args):
-    """Start lines of the tuning searches -> tuning_starts.csv (no paths, no user names)."""
-    rows = []
-    for path in args:
-        for line in open(path, errors="replace"):
-            line = line.rstrip("\n")
-            # machine: lines with the server's name (DAH2) ran on the server;
-            # the covariate variants ran on a second machine if their log is under logs/laptop_cov*
-            machine = "server" if " DAH2 | " in line or line.split(":", 1)[0].count("DAH2") else (
-                "laptop" if line.startswith("logs/laptop") else "server")
-            # XGBoost, XGBoost-TS
-            m = re.search(r"DAH2 \| CPUs (\d+) \| (xgboost_direct|xgboost_ts_calfix) (\w+) (\d+) h (\w+?)(?:_2024_2025) \|.*\| "
-                          r"(\S+ \S+)$", line)
-            if m:
-                c, k, sc, h, city, t = m.groups()
-                rows.append((k, sc, city, int(h), t, machine, int(c))); continue
-            # ARIMA, SARIMAX, Prophet, NeuralProphet
-            m = re.search(r"DAH2 \| CPUs (\d+) \| (arima|sarimax|prophet|neuralprophet|neuralprophet_noweather) (\w+?)_2024_2025"
-                          r"(?: h=(\d+))? \| TRAIN_HOURS=2184.*\| (\S+ \S+)$", line)
-            if m:
-                c, k, city, h, t = m.groups()
-                rows.append((k, "-", city, int(h or 24), t, machine, int(c))); continue
-            # covariate variants; the task runs with 4 CPUs (server) or 2 (second machine)
-            m = re.search(r":(\S+ \S+) tuning (\w+) (\w+?)_2024_2025 h=(\d+) \|", line)
-            if m:
-                t, k, city, h = m.groups()
-                rows.append((k, "-", city, int(h), t, machine, 4 if machine == "server" else 2))
-            # other start lines (TabPFN runs, older designs) are not tuning searches of this study
-    d = pd.DataFrame(rows, columns=["key", "scenario", "city", "horizon", "start", "machine", "cpus"])
-    d = d.drop_duplicates().sort_values(["key", "scenario", "city", "horizon", "start"])
-    d.to_csv(DIR / "tuning_starts.csv", index=False)
-    print(f"Written {DIR / 'tuning_starts.csv'} ({len(d)} start lines)")
-
-
 def tuning_time(starts, spec):
-    """per city: total hours over the four horizons; None if a search lacks a start or ran on a second machine"""
+    """per city: total hours over the four horizons; None if a search lacks a start or did not run on the server"""
     pre, sc, key, ssc = spec
     out, cpus = {}, set()
     for city in CITIES:
@@ -149,7 +109,4 @@ def table():
 
 
 if __name__ == "__main__":
-    if len(sys.argv) > 1 and sys.argv[1] == "extract-starts":
-        extract_starts(sys.argv[2:])
-    else:
-        table()
+    table()

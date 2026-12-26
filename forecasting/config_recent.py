@@ -4,7 +4,7 @@ seoul_2024_2025, london_2024_2025, washington_2024_2025 (forecasting/cities.py).
 
 All three data files are written by data/provenance/recent/build_recent_data.py in ONE format, so one
 function configures them: timestamp (local clock), cnt (rentals per hour), season (0 spring, 1 summer,
-2 autumn, 3 winter), holiday (0/1), the weather columns of Open-Meteo (as London and Washington) and
+2 autumn, 3 winter), holiday (0/1), the weather columns of Open-Meteo and
 visibility from Visual Crossing, Functioning Day = No for filled-in hours.
 
 The parameter files of the statistical models (ARIMA, SARIMAX, Prophet, NeuralProphet; 24-h tuning) are
@@ -58,7 +58,7 @@ def get_recent_config(city: str) -> ForecastConfig:
     config.nwp_calibration_file = calibration
     # the 2024-2025 data lie inside the period of the calibration runs: replay only runs valid by the issue time
     config.nwp_past_runs_only = True
-    # tuning files of the same history length (TRAIN_HOURS, 2184 h)
+    # tuning files of the same history length (TRAIN_HOURS)
     hh = config.history_hours
     config.arima_params_file = newest_tuning_file(f"arima_best_params_{city}_{hh}_2*.json")
     config.sarimax_params_file = newest_tuning_file(f"sarimax_best_params_{city}_clean_only_{hh}_2*.json")

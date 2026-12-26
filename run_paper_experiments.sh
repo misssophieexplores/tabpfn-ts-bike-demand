@@ -1,25 +1,18 @@
 #!/bin/bash
-# All forecasting runs of the paper, one after another, on one machine (no SLURM needed).
-# Run from the repository root, after the setup in docs/USAGE.md (both environments):
+# All forecasting runs of the paper, one after another, on one machine (several weeks). Setup: docs/USAGE.md.
 #
-#   bash run_paper_experiments.sh              everything (several weeks on one machine)
-#   bash run_paper_experiments.sh statistical  one group only: tabpfn_ts | gradient_boosting | statistical |
-#                                              neural | appendix
+#   bash run_paper_experiments.sh              all groups
+#   bash run_paper_experiments.sh statistical  one group (one results file per group and repetition):
 #
-# Groups (one results file per group and repetition):
-#   tabpfn_ts          TabPFN-TS (TabPFN-3.5, corrected calendar encoding; second environment, GPU advised)
+#   tabpfn_ts          TabPFN-TS (TabPFN-3.5, corrected calendar encoding)
 #   gradient_boosting  XGBoost and XGBoost-TS
 #   statistical        seasonal naive, ARIMA, SARIMAX, Prophet
 #   neural             NeuralProphet
 #   appendix           TabPFN-2.5 and TabPFN-3.5 with the released calendar encoding
-# Every model runs with the settings tuned at each horizon (results/tuning; the tuning is not repeated, see
-# docs/USAGE.md, "Tuning"). Results go to results/detailed_results_master_<group>_2184h_rep<r>.csv, the files the
-# analysis reads.
-# A finished (model, city, horizon, scenario) is skipped when the script is started again.
-# The paper's own runs were made in batches on a SLURM cluster (SNaive: on a second machine; docs/PROVENANCE.md); the
-# settings below are the same.
-# Weather-only variants (_WO) use observed weather only (S2). Deterministic models (no random seed:
-# ARIMA, SARIMAX, Prophet, SNaive) run in repetition 0 only, except where simulated forecast errors are used.
+#
+# Tuned models use the settings tuned at each horizon (results/tuning). Weather-only variants (_WO) of the main models
+# use observed weather only (S2). Models without a random seed run in repetition 0 only, except with simulated
+# forecast errors.
 set -eo pipefail
 cd "$(dirname "$0")"
 GROUP="${1:-all}"
@@ -27,7 +20,7 @@ GROUP="${1:-all}"
 if ls results/detailed_results_master_*.csv.gz >/dev/null 2>&1 && [ "${KEEP_SHIPPED:-0}" != 1 ]; then
     echo "results/ holds the shipped results (*.csv.gz). Move them out first, so that the analysis reads only your runs:"
     echo "  mkdir -p results_shipped && mv results/*_master_*.csv.gz results/forecasts_*.csv* results_shipped/"
-    echo "(KEEP_SHIPPED=1 starts anyway; the analysis then reads the shipped and the new rows together.)"
+    echo "(KEEP_SHIPPED=1 starts anyway, but the analysis stops if a row is in both the shipped and the new files.)"
     exit 1
 fi
 CITIES="seoul_2024_2025 london_2024_2025 washington_2024_2025"
@@ -42,14 +35,14 @@ run() {     # $1 results version, $2 repetition, $3 extra settings, $4 models
     local v="$1" r="$2" extra="$3" models="$4" c
     for c in $CITIES; do
         echo "== $(date '+%F %T') $v rep $r | $c | $models | $extra"
-        env PROTOCOL=paper1r REPETITION="$r" $(seeds "$r") RESULTS_VERSION="${v}_2184h_rep$r" \
+        env REPETITION="$r" $(seeds "$r") RESULTS_VERSION="${v}_2184h_rep$r" \
             TRAIN_HOURS=2184 N_FOLDS=52 TUNE_FOLDS=91 SCALE_ON_HISTORY=1 DIRECT_ORIGIN_STRIDE=6 TRAIN_LOSS=mae \
             $extra "$PY" forecasting/main.py --cities "$c" --models $models
     done
 }
 
 # ARIMA, SARIMAX, Prophet and NeuralProphet: 24 h with the 24-h tuning; 6, 48 and 168 h with the tuning of that
-# horizon (STAT_PER_HORIZON=1; where it found the same settings as at 24 h, the model is the same).
+# horizon (STAT_PER_HORIZON=1).
 PERH="6 48 168"
 
 if [ "$GROUP" = all ] || [ "$GROUP" = tabpfn_ts ]; then
@@ -114,4 +107,6 @@ if [ "$GROUP" = all ] || [ "$GROUP" = appendix ]; then
     done
     run appendix 0 "ONLY_SCENARIOS=clean_only,degraded" "tabpfn35t tabpfn35t_noweather"
 fi
-echo "Done $(date '+%F %T'). Analysis: bash analysis/run_all.sh results paper_check"
+echo "Done $(date '+%F %T')."
+if [ "$GROUP" = all ]; then echo "Analysis: bash analysis/run_all.sh results paper_check"
+else echo "Forecasts of the group $GROUP only. analysis/run_all.sh needs the results of all groups."; fi

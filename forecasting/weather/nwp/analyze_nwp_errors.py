@@ -11,14 +11,13 @@ Output: <out>/nwp_error_statistics.csv   (all statistics + straight-line fits)
 Requires: numpy, pandas.
 
 Forecast sources
-  ECMWF  : ECMWF IFS HRES 9 km, Open-Meteo Single Runs API, 00/12 UTC runs.
+  ECMWF  : ECMWF IFS HRES, Open-Meteo Single Runs API, 00/12 UTC runs.
            Two variants:
              "as served"  - Open-Meteo's hourly series at every lead 1-168 h
                             (beyond 90 h ECMWF only outputs 3-/6-hourly; the
                             hours in between are Open-Meteo interpolation).
              "native"     - leads 1-90 h hourly, 93-144 h at 3-h steps/windows,
                             150-168 h at 6-h steps/windows (pure model output).
-  GEFS   : NOAA GEFSv12 reforecast control run, 00 UTC, 3-hourly steps.
 References ("observations")
   ISD    : NOAA ISD station reports (T, RH from dew point, wind, visibility,
            precipitation where the station reports it).
@@ -58,7 +57,6 @@ FC_ECMWF_SERVED = ("ECMWF IFS HRES 9km (Open-Meteo Single Runs, 00/12 UTC runs; 
                    "served, leads >90 h interpolated by Open-Meteo from 3-/6-hourly output)")
 FC_ECMWF_NATIVE = ("ECMWF IFS HRES 9km (Open-Meteo Single Runs, 00/12 UTC runs; native output "
                    "only: hourly to 90 h, 3-h steps/windows to 144 h, 6-h to 168 h)")
-FC_GEFS = "NOAA GEFSv12 reforecast control member c00 (0.25 deg, 00 UTC runs, 3-hourly steps)"
 OBS_NAMES = {
     "isd": "NOAA ISD station {station} (nearest report within +/-30 min)",
     "era5s": "Open-Meteo archive era5_seamless (ERA5-Land T/RH + ERA5), nearest grid cell",
@@ -94,13 +92,6 @@ def rh_from_t_td(t, td):
     """Relative humidity (%) over water, Magnus form (Alduchov & Eskridge 1996)."""
     a, b = 17.625, 243.04
     return 100.0 * np.exp(a * td / (b + td) - a * t / (b + t))
-
-
-def rh_from_q(t_c, q, p_pa):
-    """RH (%) from specific humidity (kg/kg), pressure (Pa), temperature (C)."""
-    e = q * (p_pa / 100.0) / (0.622 + 0.378 * q)          # hPa
-    es = 6.112 * np.exp(17.67 * t_c / (t_c + 243.5))      # hPa, Bolton 1980
-    return 100.0 * e / es
 
 
 def cv_from_log_sd(sd):
@@ -353,51 +344,6 @@ def load_isd(root, city):
     return hourly, win
 
 
-# --------------------------------------------------------------- GEFS -----
-def load_gefs(root):
-    files = sorted(glob.glob(os.path.join(root, "gefs_points", "[0-9]*.csv")))
-    if not files:
-        return pd.DataFrame(), pd.DataFrame()
-    g = pd.concat([pd.read_csv(f) for f in files], ignore_index=True)
-    g["init"] = pd.to_datetime(g["init_utc"])
-    DIAG["gefs"] = dict(n_runs=int(g["init"].nunique()),
-                        runs_per_city=g.groupby("city")["init"].nunique().to_dict(),
-                        grid=g.groupby("city")[["grid_lat", "grid_lon"]].first()
-                        .to_dict(orient="index"))
-    inst = g[g.kind == "instant"].pivot_table(index=["city", "init", "step_end_h"],
-                                              columns="file_var", values="value")
-    inst = inst.reset_index().rename(columns={"step_end_h": "lead"})
-    inst["temperature_2m"] = inst["tmp_2m"] - 273.15
-    inst["relative_humidity_2m"] = rh_from_q(inst["temperature_2m"], inst["spfh_2m"],
-                                             inst["pres_sfc"]).clip(0, 100)
-    inst["wind_speed_10m"] = np.hypot(inst["ugrd_hgt"], inst["vgrd_hgt"])
-    inst["valid"] = inst["init"] + pd.to_timedelta(inst["lead"], unit="h")
-
-    # windows: APCP acc and DSWRF ave over (s0, s1] -> 3-hourly pieces
-    rows = []
-    for (city, init, var), d in g[g.kind.isin(["acc", "ave"])].groupby(
-            ["city", "init", "file_var"]):
-        val = {(int(a), int(b)): float(v) for a, b, v in
-               zip(d.step_start_h, d.step_end_h, d.value)}
-        for (s0, s1), v in val.items():
-            if s1 - s0 == 3:
-                x = v
-            elif s1 - s0 == 6 and (s0, s0 + 3) in val:
-                first = val[(s0, s0 + 3)]
-                # acc: total(6h) - total(first 3h); ave: 2*mean(6h) - mean(first 3h)
-                x = v - first if var == "apcp_sfc" else 2 * v - first
-                s0 = s0 + 3
-            else:
-                continue
-            rows.append((city, init, var, s1, x))
-    w = pd.DataFrame(rows, columns=["city", "init", "var", "lead", "value"])
-    w = w.pivot_table(index=["city", "init", "lead"], columns="var", values="value").reset_index()
-    w["precipitation"] = w["apcp_sfc"].clip(lower=0)            # mm per 3 h
-    w["shortwave_radiation"] = w["dswrf_sfc"].clip(lower=0)     # W/m2 mean over 3 h
-    w["valid"] = w["init"] + pd.to_timedelta(w["lead"], unit="h")
-    return inst, w
-
-
 # ===========================================================================
 # Statistics
 # ===========================================================================
@@ -549,16 +495,6 @@ def years_label(inits):
     return f"{inits.min():%Y-%m-%d}..{inits.max():%Y-%m-%d} (run dates)"
 
 
-def visibility_cap(ob):
-    """Reporting cap of a station = its maximum value if >= 5 % of reports sit there."""
-    ob = ob.dropna()
-    if ob.empty:
-        return None
-    mx = ob.max()
-    share = float((ob >= mx - 1e-6).mean())
-    return float(mx) if share >= 0.05 else None
-
-
 def native_windows(fc_city, var, how):
     """ECMWF native windows beyond 90 h from hourly values: (L-3, L] to 144 h,
     (L-6, L] beyond. Returns DataFrame init, lead, valid, fc (window value)."""
@@ -688,69 +624,6 @@ def analyse_ecmwf_isd_windows(fc, isd_windows, C):
             per_lead_precip(m, city, FC_ECMWF_SERVED, obname, yl, C, suffix=f"_{P}h_total")
 
 
-def analyse_gefs(inst, win, refs_datayears, isd_windows, C):
-    for city in CITIES:
-        fi = inst[inst.city == city] if len(inst) else inst
-        fw = win[win.city == city] if len(win) else win
-        if fi is None or len(fi) == 0:
-            continue
-        yl = f"{fi.init.min():%Y}-{fi.init.max():%Y} (run dates {fi.init.min():%Y-%m-%d}.." \
-             f"{fi.init.max():%Y-%m-%d}, same years as the bike data)"
-        lat, lon = CITIES[city]["lat"], CITIES[city]["lon"]
-        for rname, ref in refs_datayears[city].items():
-            if ref is None or ref.empty:
-                continue
-            obname = OBS_NAMES[rname].format(station=CITIES[city]["isd"])
-            for var in ("temperature_2m", "relative_humidity_2m", "wind_speed_10m"):
-                if var not in ref.columns:
-                    continue
-                m = fi[["init", "lead", "valid", var]].rename(columns={var: "fc"})
-                m["ob"] = ref[var].reindex(m["valid"]).values
-                per_lead_continuous(m[m.lead <= MAX_LEAD], var, "fc", city, FC_GEFS, obname, yl, C)
-                m["err"] = m.fc - m.ob
-                autocorr(m, var, city, FC_GEFS, obname, yl, C, [3, 6, 12, 24],
-                         max_lead=MAX_LEAD)
-            if len(fw) == 0:
-                continue
-            for var, how in (("shortwave_radiation", "mean"), ("precipitation", "sum")):
-                if var not in ref.columns or ref[var].notna().sum() == 0:
-                    continue
-                m = fw[["init", "lead", "valid", var]].rename(columns={var: "fc"})
-                m["ob"] = ref_window(ref[var], pd.DatetimeIndex(m["valid"]), 3, how)
-                if var == "shortwave_radiation":
-                    m["day"] = solar_elevation(m["valid"] - pd.Timedelta(minutes=90), lat, lon) > 0
-                    per_lead_solar(m[m.lead <= MAX_LEAD], city, FC_GEFS, obname, yl, C,
-                                   suffix="_3h_mean")
-                    x = m[m.day].copy()
-                else:
-                    per_lead_precip(m[m.lead <= MAX_LEAD], city, FC_GEFS, obname, yl, C,
-                                    suffix="_3h_total")
-                    x = m.copy()
-                x["err"] = x.fc - x.ob
-                autocorr(x, var, city, FC_GEFS, obname, yl, C, [3, 6, 12, 24])
-        # station multi-hour precipitation totals
-        wi = isd_windows.get(city)
-        if wi is not None and len(wi) and len(fw):
-            obname = OBS_NAMES["isd"].format(station=CITIES[city]["isd"])
-            piv = fw.set_index(["init", "lead"])["precipitation"]
-            for P in sorted(wi.period.unique()):
-                wp = wi[wi.period == P].set_index("end")["mm"]
-                rows = []
-                for L in range(P, MAX_LEAD + 1, 3):
-                    parts = [piv.xs(l, level="lead") for l in range(L - P + 3, L + 1, 3)
-                             if l in piv.index.get_level_values("lead")]
-                    if len(parts) != P // 3:
-                        continue
-                    mat = pd.concat(parts, axis=1)
-                    val = mat.sum(axis=1).where(mat.notna().all(axis=1))
-                    rows.append(pd.DataFrame({"init": val.index, "lead": L, "fc": val.values,
-                                              "ob": wp.reindex(val.index + pd.Timedelta(
-                                                  hours=L)).values}))
-                if rows:
-                    m = pd.concat(rows, ignore_index=True).dropna()
-                    per_lead_precip(m, city, FC_GEFS, obname, yl, C, suffix=f"_{P}h_total")
-
-
 # ===========================================================================
 def main():
     ap = argparse.ArgumentParser()
@@ -766,7 +639,7 @@ def main():
     C = Collector()
 
     fc = load_single_runs(a.data)
-    refs_recent, refs_datayears, isd_windows = {}, {}, {}
+    refs_recent, isd_windows = {}, {}
     for city in CITIES:
         isd_h, isd_w = load_isd(a.data, city)
         isd_windows[city] = isd_w
@@ -775,16 +648,9 @@ def main():
             "era5s": load_archive(a.data, city, "recent_era5seamless"),
             "ifsbm": load_archive(a.data, city, "recent_bestmatch"),
         }
-        refs_datayears[city] = {
-            "isd": isd_h,
-            "era5s": load_archive(a.data, city, "datayears_era5seamless"),
-        }
     if len(fc):
         analyse_ecmwf(fc, refs_recent, C)
         analyse_ecmwf_isd_windows(fc, isd_windows, C)
-    inst, win = load_gefs(a.data)
-    if len(inst):
-        analyse_gefs(inst, win, refs_datayears, isd_windows, C)
     add_fits(C)
 
     out = pd.DataFrame(C.rows, columns=["city", "variable", "lead_time_h", "statistic", "value",

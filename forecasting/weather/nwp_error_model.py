@@ -1,133 +1,38 @@
 """
-Measured NWP forecast-error model (per city).
+Measured error model of the simulated weather forecasts (per city).
 
-Degrades observed weather covariates with forecast errors measured for each
-city from real ECMWF IFS HRES 9 km forecasts (Open-Meteo Single Runs API;
-London and Washington: 1,828 runs, 14 Mar 2024 - 16 Sep 2026; Seoul 2024-2025:
-1,949 runs, 14 Mar 2024 - 13 Nov 2026). The calibration files are built by
-weather/nwp/build_nwp_calibration.py.
+Adds measured errors of real weather forecasts to the observed weather of a test window. The errors and their
+references: weather/nwp/build_nwp_calibration.py.
 
-Default setting (fresh_forecast=True, remove_bias=True): an operator with an
-up-to-date, locally corrected weather forecast.
+Which errors were known at the issue time and which were not: docs/USAGE.md, "Simulated weather forecasts".
 
-Which forecasts are used (paper: past_runs_only=True, config_recent.py)
-----------------------------------------------------------------------
-- Restricted by valid time: the replayed errors of temperature, humidity and
-  wind speed and their bias. Only runs whose last required lead time was valid
-  by the issue time are candidates. The publication delay of the reference
-  data is not modelled.
-- Retrospective: the error statistics of solar radiation, precipitation and
-  visibility. They are estimated from all runs of the calibration period,
-  including runs issued after the test window.
-- Snow depth: value at the issue time, no forecast errors.
+Lead times
+- fresh_forecast=True (paper): the weather forecast starts at the issue time (one hour before the first test hour),
+  so row i gets lead time i + 1. The replayed run is one that starts at the hour (00 or 12 UTC) closest to it.
+- fresh_forecast=False: the newest run available at the issue time (`delay_h` hours after its start).
 
-Reference of the errors: ERA5/ERA5-Land in every city; station reports for
-visibility.
+Variables
+1. Temperature, humidity, wind speed: the hour-by-hour errors of one real run, drawn from the runs within
+   +/- `season_days` of the same day of year. remove_bias=True: minus the average error of these runs per lead time.
+   Humidity is clipped to 0-100, wind at 0.
+2. Solar radiation: X' = X * (1 + b(lead) + s(lead) * z), z AR(1); 0 at night; capped at the training window's
+   solar_cap; b = 0 with remove_bias.
+3. Precipitation (mm, one decision per hour): misses, false alarms and a lognormal amount error for hits, persistent
+   from hour to hour.
+   seasonal_rain: rates of the time of year (12 monthly bins, interpolated).
+   rain_intensity_dependent: separate miss rates below and from 1 mm/h.
+   rain_frequency_unbiased: as many false alarms as misses, in expectation.
+   rain_amount_unbiased: false alarms add as much precipitation as misses remove, in expectation.
+   Cap: the training maximum; for hits at least RAIN_CAP_FACTOR x the observed amount.
+4. Visibility: lognormal error, AR(1). With a city cap, an hour at the cap falls below it with
+   the measured probability; without one, the cap is the training maximum or the hour's value, if larger.
+5. Snow depth: the value at the issue time for the whole window.
 
-How one test window is degraded
--------------------------------
-1. Lead times.
-   fresh_forecast=True (default): the weather forecast starts when the demand
-   forecast is issued (one hour before the first test hour), so row i gets
-   lead time i + 1 hours in every city. The errors are replayed from runs
-   whose start hour (00 or 12 UTC) is closest to that issue time of day
-   (at most 6 h apart).
-   fresh_forecast=False: the newest ECMWF run available at the issue time is
-   used (runs start at 00 and 12 UTC and are available `delay_h` = 6 h
-   later); row i gets that run's lead time, 6-17 h + i + 1.
-   Lead times count rows (time steps), not clock time, so a daylight-saving
-   change inside the window does not shift them. The UTC issue time (first
-   hour - 1 h) only selects the replayed run (start hour, day of year).
-2. Temperature, humidity, wind speed: one real ECMWF run of the city is drawn
-   (that start hour; start date within +/- `season_days` of the test window's
-   day of year, any year) and its actual errors at those lead times are
-   added: X' = X + e(run, lead). Growth with lead time, hour-to-hour
-   persistence and the links between the three variables are those of the
-   real forecasts.
-   remove_bias=True (default): the average error of all candidate runs
-   (same start hour and season) at each lead time is subtracted first, i.e.
-   the systematic lean that a locally corrected forecast would not have
-   is removed:
-   X' = X + e(run, lead) - mean_runs e(lead).
-   Humidity is clipped to 0-100, wind at 0. remove_bias and
-   mean_preserving_caps=True (config default): a shift d per hour is added
-   so that the clipped value keeps X on average over the candidate runs
-   (the run is drawn from them with equal probability; clipped_mean_shift).
-   Hours at a bound (humidity 0 or 100, calm wind) get no shift.
-3. Solar radiation: X' = X * (1 + b(lead) + s(lead) * z), z AR(1) with the
-   measured lag-1 correlation; b = 0 if remove_bias; 0 at night; capped at
-   the training-fold cap. remove_bias and mean_preserving_caps=True: b is set
-   per hour so that the value after the cut at 0 and at the cap keeps X on
-   average (clipped_normal_shift); hours at or above the cap get b = 0.
-4. Precipitation (total precipitation in mm, one decision per hour): miss rate
-   per lead time and, by default, observed precipitation intensity (light
-   <1 mm/h versus stronger >=1 mm/h); false-alarm ratio remains overall.
-   Misses and false alarms persist from hour to hour (latent AR(1) with the
-   measured correlation); hits get the measured lognormal amount error
-   (mean-preserving if remove_bias, see below); false alarms the measured
-   amount distribution (rain_amount_unbiased: rescaled, see below). The
-   false-alarm ratio is
-   converted into a probability per dry hour with the wet-hour share of the
-   training fold. Degraded amounts are capped at the training fold's maximum
-   of the column (or the hour's measured amount if larger), as solar
-   radiation is capped. Hit amounts, remove_bias and mean_preserving_caps=True
-   (config default): the cap is c = max(training maximum, RAIN_CAP_FACTOR (2)
-   x measured amount), so an hour at or above the training maximum keeps an
-   amount error, at most twice its measured amount; the mean of the log error
-   is set per hour so that the amount after this cap keeps the measured
-   amount on average (capped_mean_log). False alarms (measured amount 0) are
-   capped at the training maximum. mean_preserving_caps=False: cap
-   max(training maximum, measured amount), and the multiplier is
-   mean-preserving before the cap (log mean -sigma^2/2), so the cap lowers
-   the average and an hour at or above the training maximum gets no upward
-   error. seasonal_rain=True (default): miss rate, false-alarm ratio
-   and hit amount error are those of the time of year (12 monthly bins,
-   interpolated linearly by the day of year of the forecast start); False:
-   year-round values. rain_intensity_dependent=False: one miss-rate curve for
-   all intensities.
-5. Visibility: lognormal error in log space, persistent (AR(1));
-   mean-preserving if remove_bias. For a city whose covariate is capped
-   (Washington 16 km), an hour at the cap stays at the cap unless
-   the forecast falls below it, which happens with the measured probability.
-   Hours below the cap are cut at the cap; Seoul and London (no cap) at the training
-   fold's maximum. remove_bias and mean_preserving_caps=True (config
-   default): the mean of the log error is set per hour so that the value
-   after the cut keeps the clean value on average (capped_mean_log; cap c =
-   the city cap, without a cap max(training maximum, the hour's value), and
-   that cut is never below the hour's value). Hours at the cap are not
-   affected. mean_preserving_caps=False: mean-preserving before the cut (log
-   mean -sigma^2/2), so the cut lowers the average.
-6. Snow depth: persistence, i.e. the value of the last
-   training hour (the issue time) for the whole window; no forecast errors of
-   snow depth were measured. Snow depth is not precipitation (no event draw,
-   not in the wet-hour share). There is no rain/snow phase correction.
+mean_preserving_caps (with remove_bias): the error of each hour is shifted so that the value after its cap or bound
+keeps the observed value on average. Hours at a bound are not changed.
 
-remove_bias does not change event rates: precipitation misses and false
-alarms, false-alarm amounts, and visibility falling below its cap stay as
-measured, except: rain_frequency_unbiased=True (config default since 2 Oct
-2026): false alarms are set so that the forecast is wet as often as the
-observations in expectation. With intensity-dependent misses, the false-alarm
-probability uses the clean training fold's light/strong precipitation mix to
-balance the combined expected misses. rain_amount_unbiased=True (config
-default, only with rain_frequency_unbiased): false alarms
-also add as much precipitation as misses remove, in expectation. A false
-alarm's amount keeps the measured log SD, rescaled so that its mean after
-the cap is the expected amount of a missed hour at that lead time, from the
-training fold: (q m_l a_l + (1-q) m_s a_s) / (q m_l + (1-q) m_s), q = light
-share, m = miss rates, a = mean amounts of light / stronger wet hours.
-
-mean_preserving_caps changes only the values inside caps and bounds
-(visibility below the cap, hit amounts, humidity, wind, solar radiation);
-rain_amount_unbiased only false-alarm amounts. Both use the same random
-numbers, so every other output is the same with them on or off.
-mean_preserving_caps has no effect with remove_bias=False.
-
-noise_scale multiplies every error magnitude (additive errors, including
-their bias if it is kept; the log errors of visibility and precipitation
-amounts; the relative solar error). Detection (misses, false alarms,
-visibility falling below the cap) and false-alarm amounts are not scaled.
-The random numbers do not depend on noise_scale (common random numbers
-across scenarios).
+noise_scale multiplies the size of the errors, but not the detection of precipitation, visibility falling below its
+cap, or the amounts of false alarms. The random numbers do not depend on it.
 """
 
 from pathlib import Path
@@ -350,7 +255,7 @@ class NWPErrorModel:
         self.rho_miss = float(z["precip_rho_miss"])
         self.rho_fa = float(z["precip_rho_fa"])
         self.hit_phi = float(z["precip_hit_phi"])
-        # per time of year [12, lead] (current calibration files)
+        # per time of year [12, lead]
         if "precip_miss_rate_seasonal" in z.files:
             self.season_doy = z["precip_season_doy"].astype(float)
             self.miss_rate_seasonal = z["precip_miss_rate_seasonal"]
@@ -383,8 +288,7 @@ class NWPErrorModel:
         `leads`. The window is widened (x2) until a run is found.
         known_by (UTC Timestamp or None): only runs whose last lead
         time was valid by then (run start + largest lead <= known_by), i.e.
-        no forecast error from the test window itself or later (data whose
-        period overlaps the calibration runs, 2024-2025)."""
+        no forecast error from the test window itself or later."""
         complete = np.isfinite(self.tqw_errors[:, leads, :]).all(axis=(1, 2))
         if known_by is not None:
             last_valid = self.run_init + pd.to_timedelta(int(np.max(leads)), unit="h")
@@ -414,7 +318,7 @@ class NWPErrorModel:
         Degrade one test window.
         past_runs_only: replay (and take the bias from) only runs whose last
         required lead time was valid at the issue time (first hour - 1 h); for
-        data inside the calibration period (2024-2025). The aggregate rain,
+        data inside the calibration period. The aggregate rain,
         solar and visibility statistics still come from all runs. Returns (degraded DataFrame, info dict).
         df rows must be the consecutive test hours, times_utc their UTC times.
         fresh_forecast / remove_bias / seasonal_rain /
@@ -566,8 +470,7 @@ class NWPErrorModel:
     def rain_miss_rates(self, dayofyear=None, seasonal=True, intensity_dependent=False):
         """Miss-rate curve(s) used for observed wet hours.
 
-        With intensity_dependent=False returns the previous [lead] overall
-        miss-rate array. With True returns [2, lead]: class 0 is wet and
+        With intensity_dependent=False returns the overall miss rate [lead]. With True returns [2, lead]: class 0 is wet and
         < intensity_split_mm, class 1 is >= intensity_split_mm.
         """
         if not intensity_dependent:
@@ -625,9 +528,8 @@ class NWPErrorModel:
                 if not 0.0 <= q <= 1.0:
                     raise ValueError(f"precip_light_fraction must be in [0, 1], got {q}")
                 # Combined expected miss rate over the training fold's wet
-                # intensity mix. This preserves the existing no-test-leakage
-                # frequency correction while false alarms balance misses in
-                # total rather than either intensity class separately.
+                # intensity mix: false alarms balance the misses in total, not
+                # in each intensity class.
                 fa_miss_rate = q * intensity_miss[0] + (1.0 - q) * intensity_miss[1]
             else:
                 fa_miss_rate = miss_rate

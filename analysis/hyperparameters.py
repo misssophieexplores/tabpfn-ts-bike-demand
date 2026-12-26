@@ -1,5 +1,5 @@
-"""Rows of Tables hyperparameters_stat and hyperparameters_xgb : tuned settings per model,
-covariate set, horizon and city, read from the tuning files the evaluation used (results/paper/tuning/,
+"""Rows of Tables hyperparameters_stat and hyperparameters_xgb: tuned settings per model,
+covariate set, horizon and city, read from the tuning files the evaluation used (results/tuning/,
 newest file per model, city, covariate set and horizon).
 
     python analysis/hyperparameters.py

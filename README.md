@@ -1,27 +1,30 @@
 # TabPFN-TS bike-sharing demand forecasting
 
-Code, data and results of *A Pretrained Foundation Model for Weather-Aware Bike-Sharing Demand Forecasting and
-Operational Decision Support* (Dächer and Bação, under review). DOI: https://doi.org/10.5281/zenodo.23617423
-
-Releases 2.x belong to the revised paper, releases 1.x to the first submission.
+Code, data and results of *A Pretrained Foundation Model for Weather-Aware Bike-Sharing Demand Forecasting and Operational Decision Support* (Dächer and Bação, under review). DOI of all versions: https://doi.org/10.5281/zenodo.23617423
 
 ## Tables and figures from the saved results
 
-Python 3.11, a few minutes:
+This needs Python 3.11 and takes a few minutes, without a GPU or key.
+
+**Note:** the script overwrites `results/data_numbers/` and, in `results/paper/`, `effort.csv` and the `*_rows.tex` files.
 
 ```bash
-python -m venv .venv
-.venv/bin/pip install -r requirements.txt
-source .venv/bin/activate
-bash analysis/run_all.sh results paper_check
+python -m venv .venv_analysis
+.venv_analysis/bin/pip install -r requirements-analysis.txt
+PYTHON=.venv_analysis/bin/python bash analysis/run_all.sh results paper_check
 ```
 
-New outputs go to `paper_check/`; compare them with `results/paper/`. The script also overwrites
-`results/data_numbers/` and some files in `results/paper/`.
+The new outputs are in `paper_check/`. Compare them with `results/paper/`.
+
+The script skips the comparison of simulated and real weather errors, because that needs visibility. The saved outputs are in `results/weather_validation/`.
 
 ## New forecasts
 
-See [docs/USAGE.md](docs/USAGE.md). All runs take several weeks and need a GPU and a Visual Crossing key.
+Instructions: [docs/USAGE.md](docs/USAGE.md). Repeating all runs takes several weeks. What you need depends on the model:
+
+- **TabPFN-TS:** a licence and tokens from Prior Labs. A GPU is recommended.
+- **Every model with weather data:** a Visual Crossing key, because the visibility data may not be redistributed.
+- **All other models:** only a CPU.
 
 ## Folders
 
@@ -32,7 +35,7 @@ See [docs/USAGE.md](docs/USAGE.md). All runs take several weeks and need a GPU a
 | `analysis/` | scripts for the tables and figures |
 | `results/` | results per forecast window, tuned settings, reference outputs ([results/paper/](results/paper/README.md)) |
 | `slurm/` | setup of the TabPFN-TS environment |
-| `verification/` | repeats a sample of the forecasts and compares them with `results/` ([docs/PROVENANCE.md](docs/PROVENANCE.md)) |
+| `verification/` | repeats a sample of the forecasts and compares them with `results/` ([docs/USAGE.md](docs/USAGE.md)) |
 
 ## Licence
 

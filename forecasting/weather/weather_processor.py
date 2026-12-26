@@ -1,10 +1,6 @@
 """
-Weather data processor for different scenarios.
-
-Orchestrates weather data preparation including:
-- Variable selection based on scenario
-- On-the-fly degradation with proper seeding
-- Integration with weather_degradation module
+Weather inputs of a scenario: selects the columns and, in the degraded scenarios, adds the simulated forecast
+errors to the test window (nwp_error_model.py).
 """
 
 import zlib
@@ -20,10 +16,8 @@ from weather.nwp_error_model import load_error_model, to_utc
 
 
 def city_seed_term(dataset_name):
-    """City part of the degradation seed (measured model): 10,000,000 x
-    (CRC32 of the dataset name mod 1000), so the cities draw different random
-    numbers for the same horizon and fold (seoul_2024_2025 896,
-    london_2024_2025 724, washington_2024_2025 437). 0 if no name."""
+    """City part of the degradation seed: 10,000,000 x (CRC32 of the dataset name mod 1000), so the cities draw
+    different random numbers for the same horizon and fold. 0 if no name."""
     if not dataset_name:
         return 0
     return 10_000_000 * (zlib.crc32(str(dataset_name).encode()) % 1000)
@@ -32,21 +26,15 @@ def city_seed_term(dataset_name):
 class WeatherProcessor:
     """
     Orchestrates weather data preparation for different scenarios.
-    
-    Handles these scenarios:
-    - clean_only: 7 degradable variables (no Dew point) + holiday + season,
-      no degradation
-    - degraded: same columns as clean_only, degradation on the 7 degradable
-      variables
-    - optional noise-magnitude sensitivity scenarios (e.g. degraded_x150:
-      error magnitudes x1.5), not run by default; every key of
-      config.degradation_scales is a degraded scenario
-    
+
+    Scenarios: clean_only (observed weather) and the keys of config.degradation_scales (simulated forecast errors in the
+    test window). All use the same columns: weather, holiday and season.
+
     Parameters
     ----------
     config : ForecastConfig
         Configuration object with weather settings
-        
+
     Attributes
     ----------
     config : ForecastConfig
@@ -56,14 +44,6 @@ class WeatherProcessor:
     """
     
     def __init__(self, config: ForecastConfig):
-        """
-        Initialize weather processor.
-        
-        Parameters
-        ----------
-        config : ForecastConfig
-            Configuration with weather_covariates and weather_degradation_mapping
-        """
         self.config = config
         self.degradation_params = None
         # What the last degraded test window used (forecast start, lead times, replayed run, settings)
@@ -72,25 +52,18 @@ class WeatherProcessor:
     def get_weather_columns(self, scenario: str) -> List[str]:
         """
         Get list of weather columns for a given scenario.
-        
+
         Parameters
         ----------
         scenario : str
             'clean_only' or a degraded scenario (config.degradation_scales)
-            
+
         Returns
         -------
         List[str]
             Weather column names to use for this scenario
-            
-        Notes
-        -----
-        - clean_only: the 7 degradable variables (no Dew point) + holiday + season
-        - degraded scenarios: same columns as clean_only
         """
         if scenario == "clean_only" or self.config.is_degraded(scenario):
-            # Degradable variables (7, no Dew point), then holiday and season
-            # These are the ones in weather_degradation_mapping
             degradable_vars = list(self.config.weather_degradation_mapping.keys())
 
             # Ensure order matches original weather_covariates
@@ -138,7 +111,7 @@ class WeatherProcessor:
     ) -> Optional[pd.DataFrame]:
         """
         Prepare weather data for a specific scenario and fold.
-        
+
         Parameters
         ----------
         df : pd.DataFrame
@@ -146,39 +119,23 @@ class WeatherProcessor:
         scenario : str
             'clean_only' or a degraded scenario (config.degradation_scales)
         horizon : int
-            Forecast horizon in hours (6, 24, 48, 168)
+            Forecast horizon in hours
         fold_idx : int
             CV fold index for seed generation
         split : str, default='train'
-            'train' or 'test'.  Controls whether and how degradation is applied:
+            'train': observed weather in every scenario, as an operator has it for past periods.
+            'test': simulated forecast errors in the degraded scenarios; needs config.date_col in df.
 
-            - 'train': **no degradation even in the 'degraded' scenario**.
-              In an operational setting the model is fitted on historical
-              *observed* weather, not on NWP forecasts.  Degrading training
-              covariates would conflate train/test domain shift with the
-              robustness signal we want to measure.
-
-            - 'test': degradation uses **row-varying lead times**: row i
-              has lead (i + 1) hours (config.nwp_fresh_forecast=True, the
-              default). With nwp_fresh_forecast=False the ECMWF
-              run available at the forecast issue time (6-17 h old) is used,
-              so row i has lead (run age + i + 1) hours. Needs
-              config.date_col in df.
-            
         Returns
         -------
         pd.DataFrame
             Weather covariates prepared for this scenario
             Contains only the selected weather columns
-            
+
         Notes
         -----
-        Degradation is applied on-the-fly during each fold:
-        - Prevents data leakage between folds
-        - Different degradation per fold (realistic)
-        - Reproducible via seed = base_seed + 10000 * horizon + fold_idx
-          (+ city_seed_term(dataset_name) in the measured model)
-        
+        The train split must be prepared before the test split of the same fold.
+
         Examples
         --------
         >>> processor = WeatherProcessor(config)
@@ -186,34 +143,26 @@ class WeatherProcessor:
         >>> X_train = processor.prepare_weather_data(
         ...     train_df, 'degraded', horizon=24, fold_idx=5, split='train'
         ... )
-        >>> # Test data — row-varying lead-time noise
+        >>> # Test data — simulated forecast errors
         >>> X_test = processor.prepare_weather_data(
         ...     test_df, 'degraded', horizon=24, fold_idx=5, split='test'
         ... )
         """
-        # Get appropriate columns for this scenario
         weather_cols = self.get_weather_columns(scenario)
         
-        # Extract weather data
         weather_df = df[weather_cols].copy()
 
-        # Degraded scenarios: 'degraded' and the noise-magnitude sensitivity
-        # scenarios (keys of config.degradation_scales)
         degraded = self.config.is_degraded(scenario)
 
         # Degradation parameters (solar cap, wet-hour share) come from the clean training fold,
         # which is always prepared before the test fold.
         if degraded and split == "train":
-            # over the last scale_hours hours (the paper: the whole training window)
+            # over the last scale_hours hours
             self.degradation_params = prepare_degradation_parameters(
                 weather_df.iloc[-self.config.scale_hours:],
                 self.config.weather_degradation_mapping
             )
 
-        # Apply degradation only to test split in the degraded scenarios,
-        # scaled by the scenario's factor.
-        # Training data always uses clean (observed) weather so that the
-        # experiment measures degradation at inference time, not during fitting.
         if degraded and split == "test":
             date_col = self.config.date_col
             timestamps = df[date_col] if date_col and date_col in df.columns else None
@@ -236,14 +185,14 @@ class WeatherProcessor:
         timestamps=None,
     ) -> pd.DataFrame:
         """
-        Apply degradation to weather dataframe with row-varying lead times.
-        
+        Add simulated forecast errors to the weather of one test window.
+
         Parameters
         ----------
         df : pd.DataFrame
             Weather dataframe with degradable columns (test split only)
         horizon : int
-            Forecast horizon in hours (6, 24, 48, 168).  Also the number of
+            Forecast horizon in hours.  Also the number of
             rows in df for a single test window.
         fold_idx : int
             CV fold index for seed generation
@@ -253,12 +202,12 @@ class WeatherProcessor:
         timestamps : array-like, optional
             Local timestamps of the rows (config.date_col, time zone
             config.timezone). Required for the measured NWP model.
-            
+
         Returns
         -------
         pd.DataFrame
             Degraded weather dataframe
-            
+
         Notes
         -----
         Seed calculation:
@@ -268,25 +217,9 @@ class WeatherProcessor:
         - The seed does not depend on noise_scale, so all degraded scenarios
           of a (horizon, fold) use the same random numbers; only the error
           magnitude differs (common random numbers).
-        - Unique per (horizon, fold) as long as fold_idx < 10000 (the
-          paper: at most 1,456 folds, for h=6).
+        - Unique per (horizon, fold) as long as fold_idx < 10000.
 
-        Lead-time assignment:
-        - config.nwp_fresh_forecast=True (default): the
-          weather forecast starts when the demand forecast is issued (first
-          test hour - 1 h); row i gets lead time i + 1. With
-          config.nwp_remove_bias=True (default) the average forecast error
-          (lean) is removed; with config.nwp_seasonal_rain=True (default)
-          the rain error rates are those of the time of year; with
-          config.nwp_mean_preserving_caps=True (default) the degraded
-          covariates keep the clean value on average after their caps and
-          bounds; with config.nwp_rain_amount_unbiased=True (default) false
-          alarms add as much rain as misses remove, in expectation. See
-          weather/nwp_error_model.py.
-        - config.nwp_fresh_forecast=False: the newest ECMWF
-          run available at the issue time is used (runs at
-          config.nwp_run_hours_utc, available config.nwp_availability_delay_h
-          hours later). Row i gets that run's lead time: run age (6-17 h) + i + 1.
+        Lead times and settings of the errors (config.nwp_*): weather/nwp_error_model.py.
         """
         # Seed unique per (horizon, fold): fold_idx < 10000 for all horizons
         if not 0 <= fold_idx < 10000:
@@ -346,40 +279,3 @@ class WeatherProcessor:
         )
         self.last_degradation_info = info
         return df_degraded
-
-    def get_scenario_summary(self, scenario: str) -> dict:
-        """
-        Get summary information about a scenario.
-        
-        Parameters
-        ----------
-        scenario : str
-            Scenario identifier
-            
-        Returns
-        -------
-        dict
-            Summary with keys: scenario, num_vars, variables, degraded,
-            noise_scale (None if the scenario is not degraded)
-            
-        Examples
-        --------
-        >>> processor = WeatherProcessor(config)
-        >>> summary = processor.get_scenario_summary('degraded')
-        >>> print(summary)
-        {
-            'scenario': 'degraded',
-            'num_vars': 7,
-            'variables': ['Temperature', 'Humidity', ...],
-            'degraded': True
-        }
-        """
-        weather_cols = self.get_weather_columns(scenario)
-        
-        return {
-            'scenario': scenario,
-            'num_vars': len(weather_cols),
-            'variables': weather_cols,
-            'degraded': self.config.is_degraded(scenario),
-            'noise_scale': self.config.degradation_scales.get(scenario)
-        }

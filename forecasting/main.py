@@ -1,12 +1,9 @@
 """
-main.py — Multi-city forecasting orchestrator.
+Runs the forecasts, one city after another (run_weather_baseline.py).
 
-Runs run_weather_baseline.py sequentially for each city, passing in the
-appropriate city config. No manual file swapping needed.
-
-Without options: the cities, models and settings of the paper, repetition 0 (seed 42). Results go to
-results/detailed_results_master_run_2184h_rep0.csv (another name: RESULTS_VERSION). All runs of the paper, with
-the three repetitions: run_paper_experiments.sh.
+Without options: every model of PAPER_MODEL_KEYS (run_experiments.py) in every weather scenario, repetition 0 (seed 42).
+These are not exactly the runs of the paper: here, weather-only models also run with simulated forecast errors. The
+runs of the paper: run_paper_experiments.sh. Results: results/detailed_results_master_<RESULTS_VERSION>.csv.
 
 Usage:
     python forecasting/main.py
@@ -22,7 +19,6 @@ from pathlib import Path
 
 # Settings of the paper, before the models are imported (they read MODEL_SEED at import). Repetitions 1 and 2 need
 # the seeds of results/seeds.json (run_paper_experiments.sh sets them).
-os.environ.setdefault("PROTOCOL", "paper1r")
 os.environ.setdefault("STAT_PER_HORIZON", "1")
 if os.environ.get("REPETITION", "0") == "0":
     os.environ.setdefault("MODEL_SEED", "42")
@@ -75,7 +71,6 @@ def main():
     configs = get_configs()
     selected = {city: configs[city] for city in args.cities}
 
-    # Set up error log file
     first_config = next(iter(selected.values()))
     error_log_path = Path(first_config.output_dir) / f"errors_{first_config.results_version}.log"
     error_log_path.parent.mkdir(exist_ok=True)
@@ -106,13 +101,13 @@ def main():
             results[city] = "FAILED"
 
     # ------------------------------------------------------------------
-    # Comparative metrics — once, pooled across all cities in
+    # Diagnostic summary, not in the paper (its comparisons: analysis/) — once, pooled across all cities in
     # results_master_{version}.csv; computed only if all selected cities
     # succeeded (with --cities: also when other cities have not run yet)
     # ------------------------------------------------------------------
     from run_experiments import compute_and_log_comparative_metrics
     if results and all(s == "OK" for s in results.values()):
-        print(f"\n[{datetime.now().strftime('%Y-%m-%d %H:%M:%S')}] Computing comparative metrics (pooled across cities)")
+        print(f"\n[{datetime.now().strftime('%Y-%m-%d %H:%M:%S')}] Diagnostic summary against the daily seasonal naive (not in the paper; its tables: analysis/run_all.sh)")
         try:
             comp = compute_and_log_comparative_metrics(first_config, log_wandb=False)
             cols = ['model', 'weather_scenario', 'n_tasks', 'win_rate', 'skill_score']

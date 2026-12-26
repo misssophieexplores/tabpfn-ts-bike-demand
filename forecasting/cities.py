@@ -1,8 +1,5 @@
 """
-The cities of the study: the ONE place where a city is registered.
-
-Every script that loops over or accepts cities (main.py, the tuning scripts, weather/nwp/*) reads them from here.
-A new city = one entry below + its settings in config_recent.py.
+The cities of the study, read by main.py, the tuning scripts and weather/nwp/*. Settings of the data: config_recent.py.
 
 Per city:
   config            module with get_config() (forecasting/config_<city>.py)
@@ -10,9 +7,8 @@ Per city:
   station           weather station for the forecast-error calibration (weather/nwp/): coordinates (forecasts are
                     taken at the nearest model grid point), NOAA ISD station id, description
   data_start/end    period of the bike data
-  nwp_reference     reference ("truth") of the error calibration (weather/nwp/build_nwp_calibration.py):
-                    tqw = temperature, humidity, wind; precip = precipitation. 'era5s' = ERA5 (Open-Meteo
-                    era5_seamless), the source of the weather columns
+  nwp_reference     reference of the error calibration (weather/nwp/build_nwp_calibration.py):
+                    tqw = temperature, humidity, wind; precip = precipitation; 'era5s' = Open-Meteo era5_seamless
   visibility_cap_km cap of the city's visibility column in km (None = no cap)
 
 Shell scripts: `python forecasting/cities.py` prints the names, separated by spaces.

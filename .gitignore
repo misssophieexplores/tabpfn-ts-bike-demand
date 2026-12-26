@@ -5,6 +5,7 @@ data/provenance/recent/raw/
 
 .env
 .venv/
+.venv_analysis/
 .tabpfn35_venv/
 __pycache__/
 *.pyc
@@ -21,3 +22,8 @@ paper_check/
 results/data_numbers/report.md
 results/weather_validation/*.md
 results/figures/
+
+# output of verification/verify_reproduction.py
+verification/verification_report.md
+verification/forecast_comparison.csv
+verification/table_comparison.csv

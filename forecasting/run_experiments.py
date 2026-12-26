@@ -43,10 +43,9 @@ from data_loading import load_and_prepare_data  # noqa: F401
 from fold_runner import prepare_fold_inputs, run_fold, run_folds_parallel, fold_workers  # noqa: F401
 
 
-# Load environment variables
 load_dotenv()
 
-# Lag of Seasonal_Naive_Weekly (hours), the baseline of skill_score / win_rate (config.baseline_model)
+# Lag of Seasonal_Naive_Weekly (hours)
 WEEKLY_PERIOD = 168
 
 # Weekly seasonal naive (lag 168): SNaive of the paper
@@ -178,7 +177,7 @@ STAT_KEYS = {"arima": ("arima_params_file", "arima"), "sarimax": ("sarimax_param
              "neuralprophet": ("neuralprophet_params_file", "neuralprophet"),
              "neuralprophet_noweather": ("neuralprophet_noweather_params_file", "neuralprophet")}
 _STAT_SCENARIO = {"sarimax": "clean_only", "neuralprophet": "clean_only", "neuralprophet_noweather": "no_weather"}
-# Covariate variants (every model with every covariate set: none, weather only, all).
+# Covariate variants (none, weather only, all).
 # Tuned per horizon only (STAT_PER_HORIZON=1); the 24-h file is the newest one without _h<H>.
 COV_STAT_KEYS = {"sarimax_noweather": ("sarimax", "no_weather"),
                  "sarimax_weatheronly": ("sarimax", WEATHERONLY_SCENARIO),
@@ -217,7 +216,7 @@ def _stat_model(key: str, cfg: dict) -> BaseForecaster:
 
 def stat_horizon_params(config: ForecastConfig, key: str, horizon: int) -> tuple:
     """(params dict, path) of ARIMA, SARIMAX, Prophet or NeuralProphet tuned at `horizon` (STAT_PER_HORIZON):
-    24 h = the main tuning file of the config; other horizons = the newest file with the tag _h<H>
+    24 h = the file without a horizon tag; other horizons = the newest file with the tag _h<H>
     (TUNE_HORIZON=<H> in the tuning scripts), checked: city, scenario, tuning horizon."""
     attr, prefix = STAT_KEYS[key]
     if int(horizon) == 24 and key not in COV_STAT_KEYS:
@@ -366,6 +365,11 @@ class ForecastingExperiment:
         output_dir: str = None,
         experiment_name: Optional[str] = None
     ):
+        if not os.environ.get("MODEL_SEED"):
+            raise ValueError("MODEL_SEED is not set (seeds of the repetitions: results/seeds.json)")
+        if f"rep{config.repetition}" not in config.results_version:
+            raise ValueError(f"results_version {config.results_version!r} must contain 'rep{config.repetition}' "
+                             "(one set of results files per repetition)")
         self.config = config
         self.cv = TimeSeriesCV(config)
         self.metrics_calc = MetricsCalculator()
@@ -373,7 +377,6 @@ class ForecastingExperiment:
         self.failed_experiments = []
 
         
-        # Setup output directory
         self.output_dir = Path(output_dir or config.output_dir)
         self.output_dir.mkdir(exist_ok=True)
 
@@ -447,11 +450,10 @@ class ForecastingExperiment:
     
 
     def _run_info_columns(self, model) -> dict:
-        """Run information rows: protocol, repetition, seeds, the tuning file
+        """Run information: repetition, seeds, the tuning file
         and horizon of the parameters, and where the run ran (runtimes are comparable only on the
         same hardware; gpu = the GPU torch sees, None = CPU only)."""
         return {
-            'protocol': self.config.protocol,
             'repetition': self.config.repetition,
             'model_seed': os.environ.get("MODEL_SEED"),
             'mase_seasonal_period': self.config.mase_seasonal_period,
@@ -481,7 +483,7 @@ class ForecastingExperiment:
     ) -> Optional[tuple]:
         """
         Run CV for one model-horizon-scenario combination with W&B logging.
-        
+
         Parameters
         ----------
         model : BaseForecaster
@@ -495,7 +497,7 @@ class ForecastingExperiment:
             scenario (a key of config.degradation_scales)
         verbose : bool, default=True
             Print progress messages
-            
+
         Returns
         -------
         Optional[tuple]
@@ -504,14 +506,12 @@ class ForecastingExperiment:
         """
 
         # Skip if model doesn't use weather covariates and scenario is degraded
-        # (degraded, degraded_x150, degraded_x200)
         if not uses_weather(model) and self.config.is_degraded(weather_scenario):
             if verbose:
                 print(f"[SKIP] {model.name} | h={horizon} | {weather_scenario} "
                     f"(model doesn't use weather covariates, equivalent to clean_only)")
             return None
 
-        # Skip if already completed
         if (self.config.dataset_name, model.name, horizon, weather_scenario) in self.completed_experiments:
             if verbose:
                 print(f"[SKIP] {model.name} | h={horizon} | {weather_scenario} (already completed)")
@@ -520,14 +520,13 @@ class ForecastingExperiment:
         if verbose:
             print(f"[RUN] {model.name} | h={horizon} | {weather_scenario}", end="", flush=True)
 
-        # Revision: the model with the parameters tuned at this horizon
+        # The model with the parameters tuned at this horizon
         factory = getattr(model, "horizon_factory", None)
         if factory:
             if horizon not in factory:
                 raise RuntimeError(f"{model.name}: no parameters tuned at {horizon} h")
             model = factory[horizon]()
 
-        # Initialize weather processor
         weather_proc = WeatherProcessor(self.config)
 
         # partial_last_fold=True: if the evaluation period is not a multiple of
@@ -589,9 +588,6 @@ class ForecastingExperiment:
                 if verbose and (fold_idx + 1) % 5 == 0:
                     print(".", end="", flush=True)
 
-        # Not reachable at present: a fold error re-raises above, so every
-        # completed run has all folds (n_failed_folds = 0; the column is kept
-        # for schema compatibility).
         if len(fold_results) == 0:
             print(" [FAILED] All folds failed")
             return None
@@ -614,8 +610,8 @@ class ForecastingExperiment:
             'model': model.name,
             'horizon': horizon,
             'weather_scenario': weather_scenario,
-            **({'train_window': 'rolling'} if self.config.log_run_info else {}),
-            **(self._run_info_columns(model) if self.config.protocol == "paper1r" else {}),
+            'train_window': 'rolling',
+            **self._run_info_columns(model),
             'model_uses_covariates': model.use_covariates,
             'degradation_seed': self.config.degradation_seed,
             'degradation_model': self.config.degradation_label(),
@@ -638,7 +634,6 @@ class ForecastingExperiment:
             'total_test_scored': results_df['test_scored'].sum(),
             'folds_without_scored_test': (results_df['test_scored'] == 0).sum(),
             'folds_with_convergence_warnings': int((results_df['convergence_warnings'] > 0).sum()),
-            # Runtime (seconds) over successful folds
             'fit_time_mean_s': results_df['fit_time_s'].mean(),
             'predict_time_mean_s': results_df['predict_time_s'].mean(),
             'runtime_mean_s': results_df['runtime_s'].mean(),
@@ -648,7 +643,6 @@ class ForecastingExperiment:
             'runtime_total_s': results_df['runtime_s'].sum(),
         }
 
-        # Log aggregated results to W&B
         wandb.log({
             f"{model.name}_{weather_scenario}_h{horizon}_MAE": aggregated['MAE_mean'],
             f"{model.name}_{weather_scenario}_h{horizon}_RMSE": aggregated['RMSE_mean'],
@@ -673,7 +667,6 @@ class ForecastingExperiment:
         _append_rows(filename_agg, pd.DataFrame([aggregated]))
         self._save_checkpoint(model.name, horizon, weather_scenario)
 
-        # Log all folds as table
         try:   # W&B is a log only (the results are saved above)
             fold_table = wandb.Table(dataframe=pd.DataFrame(fold_results).astype(str))
             wandb.log({f"{model.name}_{weather_scenario}_h{horizon}_folds": fold_table})
@@ -699,7 +692,7 @@ class ForecastingExperiment:
     ) -> pd.DataFrame:
         """
         Run all model-horizon-scenario combinations.
-        
+
         Parameters
         ----------
         models : List[BaseForecaster]
@@ -710,7 +703,7 @@ class ForecastingExperiment:
             List of weather scenarios to test. If None, uses config.weather_scenarios
         verbose : bool, default=True
             Print progress messages
-            
+
         Returns
         -------
         pd.DataFrame
@@ -724,7 +717,7 @@ class ForecastingExperiment:
         if filename_agg.exists():
             existing = pd.read_csv(filename_agg)
             self.results = existing.to_dict('records')
-            # Rows from other code versions must not be mixed into one paper run
+            # Rows without a commit stop the run; rows from other commits only give a warning
             if 'git_commit' not in existing.columns:
                 raise RuntimeError(
                     f"{filename_agg} has no git_commit column (written by older code). "
@@ -736,11 +729,9 @@ class ForecastingExperiment:
                       f"Current commit: {self.code_version['git_commit']}")
 
         
-        # Calculate total experiments (accounting for skipped combinations)
         total = 0
         for scenario in scenarios:
             for model in models:
-                # Count only if model will run
                 if not (not uses_weather(model) and self.config.is_degraded(scenario)):
                     total += len(self.config.horizons)
         
@@ -792,7 +783,6 @@ class ForecastingExperiment:
         
         results_df = pd.DataFrame(self.results)
         
-        # Log final results table to W&B
         # (W&B is a log only; the results are in the CSV files. Rows reloaded from the CSV files and new rows
         # can differ in type, e.g. model_seed as a number or as text, which wandb.Table rejects: log the table
         # as text, and never let W&B fail a run whose results are saved.)
@@ -808,7 +798,6 @@ class ForecastingExperiment:
 
 
 
-        # Save detailed fold results
         self.detailed_results = all_fold_results
 
         if self.failed_experiments:
@@ -855,7 +844,11 @@ class ForecastingExperiment:
             
 
 def compute_and_log_comparative_metrics(config, log_wandb=True):
-    """Compute + save comparative metrics from the AGGREGATED results file.
+    """Diagnostic summary of a run, not in the paper: win rate and skill score against config.baseline_model
+    (the daily seasonal naive), with a bootstrap over the tasks. The paper compares with the
+    weekly seasonal naive and resamples blocks of four weeks (analysis/).
+
+    Computed from the AGGREGATED results file.
 
     Tasks are (dataset, horizon, weather_scenario), pooled across all
     datasets; one comparison per (model, weather_scenario). Run this ONCE

@@ -21,7 +21,6 @@ def load_and_prepare_data(config: ForecastConfig) -> tuple[pd.DataFrame, str]:
     filepath = Path("data") / config.data_filename
     df = pd.read_csv(filepath)
 
-    # Parse datetime and sort
     df[config.date_col] = pd.to_datetime(df[config.date_col])
     # Stable sort: keep="first" below then keeps the file's first occurrence
     # of a repeated autumn hour (daylight-saving time, as to_utc reads it);
@@ -35,10 +34,8 @@ def load_and_prepare_data(config: ForecastConfig) -> tuple[pd.DataFrame, str]:
         if config.verbose:
             print(f"Dropped {n_dupes} duplicate timestamps (DST)")
 
-    # Extract dataset name from filename (stem without extension)
     dataset_name = Path(config.data_filename).stem
 
-    # Apply column-specific scale factors if defined in config
     for col, factor in config.column_scale_factors.items():
         if col in df.columns:
             df[col] = df[col] * factor

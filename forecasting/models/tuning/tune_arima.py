@@ -1,6 +1,8 @@
 """
 ARIMA order tuning (non-seasonal, no covariates).
 
+Tuned for the horizon TUNE_HORIZON (environment variable, default 24 h).
+
 Procedure (shared with tune_sarimax.py, see arima_search.py):
   1. pmdarima auto_arima (stepwise, AIC) on the training window of each of the
      --search-folds candidate folds (default 6, spread evenly over the tune

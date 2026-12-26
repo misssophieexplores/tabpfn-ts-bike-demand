@@ -20,7 +20,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-for _name, _value in dict(PROTOCOL="paper1r", STAT_PER_HORIZON="1", MODEL_SEED="42").items():
+for _name, _value in dict(STAT_PER_HORIZON="1", MODEL_SEED="42").items():
     os.environ.setdefault(_name, _value)            # as main.py; before the models are imported
 
 CPU_MODELS = ["seasonal_naive_weekly", "arima", "sarimax", "prophet", "neuralprophet",

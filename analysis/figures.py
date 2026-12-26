@@ -1,39 +1,22 @@
 """
-Paper figures of this study:
-Okabe & Ito colour-blind-safe colours fixed per model family; solid = with covariates, dash-dot with half-filled
-markers = weather only (_WO), dashed with hollow markers = without covariates (_NC), dotted grey = SNaive; heatmaps of the pairwise skill
-score and win rate (fev-bench) with 95 % CIs, grey cells = CI contains 0 (skill) or 50 (win rate).
+Figures of the paper, with the data, outage rule, MASE scale and block bootstrap of tables.py.
 
-Same data, outage rule, weekly MASE scale and 4-week block bootstrap as tables.py
-(load_results.load / week_sums / boot_weights / compare); TabPFN-TS = TabPFN-3.5.
-Task = city x horizon (12 tasks); task MASE = mean over the folds of each seed, then over the seeds.
+Solid = all covariates, dash-dot = weather only (_WO), dashed = no covariates (_NC), dotted = SNaive; heatmaps: grey
+cells = the 95 % CI contains 0 (skill score) or 50 (win rate). Task = city x horizon (12 tasks).
 
-Writes to --out (PDF and PNG):
-  fig_mase_by_horizon           MASE by horizon, geometric mean over the cities, observed weather: every model
-                                    with all covariates (S3), weather only (S2, _WO) and no covariates (S1, _NC);
-                                    linear axis, interrupted at 1.3 (compressed upper part for ARIMA, Prophet, SARIMAX)
-  fig_skill_score_heatmap       pairwise skill score (row vs column), 95 % CI, of the models with a lower MASE
-                                    than SNaive (observed weather, geometric mean over the 12 tasks) and SNaive
-  fig_win_rate_heatmap          pairwise win rate of the same models, 95 % CI
-  fig_weather_settings          TabPFN-TS and the two XGBoost versions: no covariates (S1), forecast
-                                    weather with errors x2 / x1.5 / x1 (S6 / S5 / S4), observed weather (S3)
-  fig_weather_settings_lines    the same values as lines
-  fig_mase_by_scenario          MAIN FIGURE (RQ1-RQ3): all models in all scenarios (S1, S6, S5, S4, S3 | S2), full
-                                    width; TabPFN-TS and both XGBoost versions bold, the other baselines thinner, SNaive
-                                    dotted, ARIMA (S1 only) as an arrow with its value; y-axis broken if values lie far above
-  fig_gain_and_lead             APPENDIX: (a) gain from the covariates,
-                                    (b) lead of TabPFN-TS over XGBoost in the same setting; positive = better, 95 % CI
-  fig_vs_xgboost                TabPFN-TS against XGBoost and XGBoost-TS in S1-S6: change in MASE, 95 % CI
-  fig_weather_errors            gain from the covariates (change in MASE against the same model without
-                                    covariates, S1) in S2-S6, 95 % CI: TabPFN-TS, both XGBoost versions, NeuralProphet
+Writes to --out (PDF and PNG; fig_datasets only PDF):
+  fig_datasets                      daily rentals (figure_datasets.py)
+  fig_mase_by_scenario              all models in all scenarios
+  fig_mase_by_horizon               all models by horizon, observed weather
+  fig_skill_score_heatmap, fig_win_rate_heatmap
+                                    pairwise comparison, observed weather
   fig_scenario_skill_score_heatmap, fig_scenario_win_rate_heatmap
-                                    TabPFN-TS and both XGBoost versions, each in S1-S6 (appendix)
-  figure_numbers.csv            every value and CI shown in the figures
+                                    TabPFN-TS, XGBoost and XGBoost-TS in all scenarios
+  fig_gain_and_lead                 gain from the covariates; lead of TabPFN-TS
+  figure_numbers.csv                every value and CI shown, except fig_datasets
 
-  python analysis/figures.py --results results --out paper_figures
-  (--boot 1000 for a quick look; default 10,000 resamples as the tables)
-  python analysis/figures.py --redraw-horizon <figure_numbers.csv> --out <dir>
-  (only fig_mase_by_horizon, from the CSV of an earlier run)
+  python analysis/figures.py --results results --out paper_figures     (--boot 1000 for a quick look)
+  python analysis/figures.py --redraw-horizon <figure_numbers.csv> --out <dir>     (only fig_mase_by_horizon)
 """
 import argparse
 import sys
@@ -45,7 +28,6 @@ import matplotlib.pyplot as plt  # noqa: E402
 import numpy as np  # noqa: E402
 import pandas as pd  # noqa: E402
 from matplotlib.colors import TwoSlopeNorm, to_rgb  # noqa: E402
-from matplotlib.patches import Patch  # noqa: E402
 from matplotlib.lines import Line2D  # noqa: E402
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -60,7 +42,6 @@ OKABE_ITO = {"blue": "#0072B2", "vermillion": "#D55E00", "bluish green": "#009E7
              "reddish purple": "#CC79A7", "orange": "#E69F00", "sky blue": "#56B4E9"}
 NEUTRAL = "#555555"
 # family -> colour and marker
-# the two XGBoost versions share one hue (dark and light vermillion), so they read as one model family
 COLOR = {"TabPFN-TS": OKABE_ITO["blue"], "XGBoost (direct)": OKABE_ITO["vermillion"],
          "XGBoost-TS": "#F0A27A", "NeuralProphet": OKABE_ITO["reddish purple"],
          "SARIMAX": OKABE_ITO["orange"], "ARIMA": OKABE_ITO["bluish green"], "Prophet": OKABE_ITO["sky blue"],
@@ -289,104 +270,6 @@ def redraw_mase_by_horizon(csv, out):
     draw_mase_by_horizon(series, hs, Path(out).expanduser())
 
 
-def fig_weather_settings(tm, out):
-    fams = ["TabPFN-TS", "XGBoost (direct)", "XGBoost-TS"]
-    bars = [("S1", "no covariates"), ("S6", "forecast weather, errors ×2"), ("S5", "forecast weather, errors ×1.5"),
-            ("S4", "forecast weather, errors ×1"), ("S3", "observed weather")]
-    shade = {"S6": 0.80, "S5": 0.55, "S4": 0.30}                  # share of white in the tint (lighter = larger errors)
-    dots = {"S6": "....", "S5": "..", "S4": ""}                 # dot pattern: none for x1, denser = larger errors
-    sn = gm(task_values(tm, "SNaive", "S1"))
-    fig, ax = plt.subplots(figsize=(PAGE_W, 3.4))
-    w, rows = 0.16, []
-    for g, fam in enumerate(fams):
-        c = to_rgb(COLOR[fam])
-        for b, (s, _) in enumerate(bars):
-            v = task_values(tm, fam, s)
-            if len(v) == 0:
-                continue
-            y = gm(v)
-            if s == "S1":
-                st = dict(facecolor="white", edgecolor=c, hatch="///")
-            elif s == "S3":
-                st = dict(facecolor=c, edgecolor=c)
-            else:
-                st = dict(facecolor=tuple((1 - shade[s]) * x + shade[s] for x in c), edgecolor=c, hatch=dots[s])
-            x = g + (b - 2) * (w + 0.015)
-            ax.bar(x, y, w, linewidth=1.1, **st)
-            ax.text(x, y + 0.012, f"{y:.2f}", ha="center", va="bottom", fontsize=6.5, rotation=90)
-            rows.append(dict(figure="weather_settings", model=NAME[fam], scenario=s, MASE=y, n_tasks=len(v)))
-    ax.axhline(sn, color=NEUTRAL, linestyle=":", linewidth=1.4)
-    ax.text(len(fams) - 0.5, sn + 0.02, f"{SNAIVE} {sn:.2f}", ha="right", va="bottom", fontsize=7.5, color=NEUTRAL)
-    ax.set_xticks(range(len(fams))); ax.set_xticklabels([NAME[f] for f in fams], fontsize=9)
-    ax.set_ylabel("MASE (geometric mean, 12 tasks)", fontsize=9)
-    ax.set_ylim(0, max(sn, max(r["MASE"] for r in rows)) * 1.18)
-    ax.grid(axis="y", color=GRID_C, linewidth=0.6); ax.set_axisbelow(True)
-    for s in ("top", "right"):
-        ax.spines[s].set_visible(False)
-    grey = to_rgb("#333333")                                     # dark base: the legend tints stay distinct
-    leg = [Patch(facecolor="white", edgecolor=grey, hatch="///", label=bars[0][1])]
-    leg += [Patch(facecolor=tuple((1 - shade[s]) * x + shade[s] for x in grey), edgecolor=grey, hatch=dots[s], label=t)
-            for s, t in bars[1:4]]
-    leg += [Patch(facecolor=grey, edgecolor=grey, label=bars[4][1]),
-            Line2D([0], [0], color=NEUTRAL, linestyle=":", label=f"{SNAIVE} (weekly seasonal naive)")]
-    ax.legend(handles=leg, loc="upper center", bbox_to_anchor=(0.5, -0.12), ncol=3, frameon=False, fontsize=7.5,
-              handlelength=3.2, handleheight=1.8)
-    fig.tight_layout()
-    save(fig, out, "fig_weather_settings")
-    return rows
-
-
-def fig_weather_settings_lines(tm, out, fams=("TabPFN-TS", "XGBoost (direct)", "XGBoost-TS"), size=(0.75 * PAGE_W, 3.0),
-                               name="fig_weather_settings_lines"):
-    """Same settings as fig_weather_settings, as lines: one line per
-    model across the five settings (a setting a model was not run in is skipped), labels at the line ends,
-    SNaive as a dotted line across all settings (it uses no covariates, so its value is the same in each)."""
-    sets = [("S1", "no\ncovariates"), ("S6", "forecast\nerrors ×2"), ("S5", "forecast\nerrors ×1.5"),
-            ("S4", "forecast\nerrors ×1"), ("S3", "observed\nweather")]
-    sn = gm(task_values(tm, "SNaive", "S1"))
-    fig, ax = plt.subplots(figsize=size)
-    rows, ends = [], []
-    for fam in fams:
-        xs, ys = [], []
-        for i, (s, _) in enumerate(sets):
-            v = task_values(tm, fam, s)
-            if len(v):
-                xs.append(i); ys.append(gm(v))
-                rows.append(dict(figure=name.replace("fig_", ""), model=NAME[fam], scenario=s, MASE=ys[-1],
-                                 n_tasks=len(v)))
-        if not xs:
-            continue
-        # lines only between neighbouring settings: no line across a setting without a result
-        seg = [0] + [k for k in range(1, len(xs)) if xs[k] != xs[k - 1] + 1] + [len(xs)]
-        for k0, k1 in zip(seg[:-1], seg[1:]):
-            ax.plot(xs[k0:k1], ys[k0:k1], color=COLOR[fam], marker=MARKER[fam], markersize=5, linewidth=1.6)
-        if xs[-1] == len(sets) - 1:
-            ends.append([ys[-1], ys[-1], NAME[fam], COLOR[fam]])
-    ends.append([sn, sn, SNAIVE, NEUTRAL])
-    # end labels: keep at least `gap` apart (in data units) so that close lines stay readable
-    lo, hi = min([sn] + [r["MASE"] for r in rows]), max([sn] + [r["MASE"] for r in rows])
-    gap = 0.055 * (hi - lo)
-    ends.sort(key=lambda e: e[0])
-    for k in range(1, len(ends)):
-        ends[k][1] = max(ends[k][1], ends[k - 1][1] + gap)
-    for y, yl, txt, c in ends:
-        ax.text(len(sets) - 1 + 0.12, yl, txt, color=c, fontsize=7.5, fontweight="bold", va="center", ha="left")
-    # SNaive uses no covariates: one dotted line at its value across all settings, labelled at the right end
-    ax.plot([0, len(sets) - 1], [sn, sn], color=NEUTRAL, linestyle=":", linewidth=1.6, zorder=1)
-    rows.append(dict(figure=name.replace("fig_", ""), model=SNAIVE, scenario="S1", MASE=sn,
-                     n_tasks=len(task_values(tm, "SNaive", "S1"))))
-    ax.set_xticks(range(len(sets))); ax.set_xticklabels([t for _, t in sets], fontsize=7.5)
-    ax.set_xlim(-0.75, len(sets) - 1 + 0.9)
-    ax.set_ylabel("MASE (geometric mean, 12 tasks)", fontsize=8.5)
-    ax.tick_params(axis="y", labelsize=7.5)
-    ax.grid(axis="y", color=GRID_C, linewidth=0.6); ax.set_axisbelow(True)
-    for sp in ("top", "right"):
-        ax.spines[sp].set_visible(False)
-    fig.tight_layout()
-    save(fig, out, name)
-    return rows
-
-
 CONTEXT_FAMS = ("NeuralProphet", "SARIMAX", "Prophet")   # other baselines: thinner lines in fig_mase_by_scenario
 
 
@@ -499,90 +382,7 @@ def fig_mase_by_scenario(tm, out, size=(PAGE_W, 4.6), name="fig_mase_by_scenario
     return rows
 
 
-SETTING_TXT = {"S1": "S1: no covariates", "S2": "S2: weather only, observed", "S3": "S3: all covariates, observed",
-               "S4": "S4: forecast weather, errors \u00d71", "S5": "S5: forecast weather, errors \u00d71.5",
-               "S6": "S6: forecast weather, errors \u00d72"}
-
-
-def fig_vs_xgboost(vs, out):
-    """TabPFN-TS against both XGBoost versions in every setting: change in MASE with 95 % CI (no title)."""
-    rows = []
-    if vs.empty:
-        return rows
-    scs = [s for s in SETTING_TXT if s in set(vs.scenario)]
-    fig, ax = plt.subplots(figsize=(0.8 * PAGE_W, 0.5 * len(scs) + 1.4))
-    off = {"XGBoost (direct)": -0.14, "XGBoost-TS": 0.14}
-    for x in ("XGBoost (direct)", "XGBoost-TS"):
-        g = vs[vs.comparator == x]
-        y = np.array([scs.index(s) for s in g.scenario]) + off[x]
-        ax.errorbar(g.change_pct, y, xerr=[g.change_pct - g.ci_low, g.ci_high - g.change_pct], fmt=MARKER[x],
-                    color=COLOR[x], ms=5, capsize=2.5, lw=1.3, label=f"against {NAME[x]}")
-        for xv, yv, n in zip(g.change_pct, y, g.n_tasks):
-            ax.annotate(MINUS(f"{xv:.1f}") + ("" if n == 12 else f" ({n}/12)"), (xv, yv), textcoords="offset points",
-                        xytext=(0, 5), ha="center", fontsize=7, color=COLOR[x])
-        for _, q in g.iterrows():
-            rows.append(dict(figure="vs_xgboost", model=NAME[x], scenario=q.scenario, change_pct=q.change_pct,
-                             ci_low=q.ci_low, ci_high=q.ci_high, n_tasks=q.n_tasks))
-    ax.axvline(0, color=NEUTRAL, lw=0.8)
-    ax.set_yticks(range(len(scs)), [SETTING_TXT[s] for s in scs], fontsize=8)
-    ax.set_ylim(len(scs) - 0.5, -0.6)
-    ax.set_xlabel("Change in MASE against XGBoost (%), 95 % CI", fontsize=8.5)
-    ax.tick_params(axis="x", labelsize=8)
-    ax.grid(axis="x", color=GRID_C, linewidth=0.6); ax.set_axisbelow(True)
-    for sp in ("top", "right"):
-        ax.spines[sp].set_visible(False)
-    ax.legend(frameon=False, fontsize=8, loc="upper center", bbox_to_anchor=(0.5, -0.16), ncol=2)
-    fig.tight_layout()
-    save(fig, out, "fig_vs_xgboost")
-    return rows
-
-
-GAIN_X = {"S2": -0.9, "S6": 0.0, "S5": 1.0, "S4": 2.0, "S3": 3.0}   # same order as fig_mase_by_scenario
 GAIN_FAMS = ("TabPFN-TS", "XGBoost (direct)", "XGBoost-TS", "NeuralProphet", "SARIMAX", "Prophet")
-
-
-def fig_weather_errors(gain, out):
-    """Gain from the covariates against the same model without covariates (S1), S2-S6, 95 % CI (no title).
-    S2 (weather only) stands apart; S3-S6 are joined by a line, without a line across a missing setting."""
-    rows = []
-    fams = [f for f in GAIN_FAMS if f in set(gain.model)] if not gain.empty else []
-    if not fams:
-        return rows
-    fig, ax = plt.subplots(figsize=(0.8 * PAGE_W, 3.2))
-    for k, fam in enumerate(fams):
-        h = gain[gain.model == fam].set_index("scenario")
-        dx = (k - (len(fams) - 1) / 2) * 0.05
-        c = COLOR[fam]
-        prev = None
-        for s in ("S2", "S6", "S5", "S4", "S3"):
-            if s not in h.index:
-                prev = None
-                continue
-            v, lo, hi = (float(h.loc[s, q]) for q in ("change_pct", "ci_low", "ci_high"))
-            x = GAIN_X[s] + dx
-            ax.errorbar([x], [v], yerr=[[v - lo], [hi - v]], fmt=MARKER[fam], color=c, ms=5, capsize=2.5, lw=1.2,
-                        mfc="white" if s == "S2" else c, mec=c)
-            if prev is not None:
-                ax.plot([prev[0], x], [prev[1], v], color=c, lw=1.5)
-            prev = (x, v) if s != "S2" else None
-            rows.append(dict(figure="weather_errors", model=NAME[fam], scenario=s, change_pct=v, ci_low=lo, ci_high=hi,
-                             n_tasks=int(h.loc[s, "n_tasks"])))
-    ax.axhline(0, color=NEUTRAL, lw=0.8)
-    ax.axvline(-0.45, color=GRID_C, lw=0.8)
-    ax.set_xticks([GAIN_X[s] for s in ("S2", "S6", "S5", "S4", "S3")],
-                  ["weather only,\nobserved", "forecast\nerrors \u00d72", "forecast\nerrors \u00d71.5",
-                   "forecast\nerrors \u00d71", "all covariates,\nobserved"], fontsize=8)
-    ax.set_ylabel("Change in MASE against\nno covariates (%), 95 % CI", fontsize=8.5)
-    ax.tick_params(axis="y", labelsize=8)
-    ax.grid(axis="y", color=GRID_C, linewidth=0.6); ax.set_axisbelow(True)
-    for sp in ("top", "right"):
-        ax.spines[sp].set_visible(False)
-    handles = [Line2D([], [], color=COLOR[f], marker=MARKER[f], lw=1.5, ms=5, label=NAME[f]) for f in fams]
-    ax.legend(handles=handles, frameon=False, fontsize=8, ncol=len(fams), loc="upper center",
-              bbox_to_anchor=(0.5, -0.2))
-    fig.tight_layout()
-    save(fig, out, "fig_weather_errors")
-    return rows
 
 
 GL_ROWS = [("S1", "no covariates"), ("S6", "forecast weather, errors ×2"), ("S5", "forecast weather, errors ×1.5"),
@@ -590,7 +390,7 @@ GL_ROWS = [("S1", "no covariates"), ("S6", "forecast weather, errors ×2"), ("S5
 
 
 def fig_gain_and_lead(gain, vs, out, name="fig_gain_and_lead"):
-    """Appendix figure (replaces fig_weather_errors and fig_vs_xgboost in the paper): two panels with the
+    """Two panels with the
     weather settings as rows, in the order of fig_mase_by_scenario (S2, weather only, apart at the bottom).
     (a) Gain from the covariates: reduction in MASE against the same model without covariates (S1).
     (b) Lead of TabPFN-TS over each XGBoost version in the same setting.
@@ -651,11 +451,10 @@ def make_figures(d, out, boot, block):
 
     items = [x for x in MAIN_SET if len(task_values(tm, *x))]
     order = sorted([label(*x) for x in items], key=lambda k: gm(task_values(tm, *next(x for x in items if label(*x) == k))))
-    # horizon figure and pairwise heatmaps: the models with a lower MASE than SNaive, and SNaive (the others are
-    # compared with SNaive in the overall ranking table)
+    # pairwise heatmaps: only SNaive and the models with a lower MASE; the horizon figure shows all
     pitems = [x for x in items if label(*x) in order[:order.index(SNAIVE) + 1]]
     porder = [k for k in order if k in {label(*x) for x in pitems}]
-    numbers += fig_mase_by_horizon(tm, items, order, out)        # all models
+    numbers += fig_mase_by_horizon(tm, items, order, out)
     pw, tab = pairwise(ws, W, pitems)
     tab["figure"] = "pairwise"
     smax = np.nanmax(np.abs(pw["S"].values))
@@ -663,12 +462,8 @@ def make_figures(d, out, boot, block):
                  lambda l, h: f"({l:.0f}, {h:.0f})", porder, out, "fig_skill_score_heatmap")
     pair_heatmap(pw["W"], pw["W_lo"], pw["W_hi"], 50, 0, 100, lambda v: f"{v:.0f}",
                  lambda l, h: f"({l:.0f}, {h:.0f})", porder, out, "fig_win_rate_heatmap")
-    numbers += fig_weather_settings(tm, out)
-    numbers += fig_weather_settings_lines(tm, out)
     numbers += fig_mase_by_scenario(tm, out)
     vs, gain = ci_rows(ws, W)
-    numbers += fig_vs_xgboost(vs, out)
-    numbers += fig_weather_errors(gain, out)
     numbers += fig_gain_and_lead(gain, vs, out)
 
     sitems = [x for x in SCEN_SET if len(task_values(tm, *x))]

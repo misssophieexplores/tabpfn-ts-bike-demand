@@ -11,7 +11,7 @@ from evaluation.metrics import MetricsCalculator
 class TimeSeriesCV:
     """
     Time series cross-validation with rolling window.
-    
+
     Automatically calculates first fold date and actual number of folds
     based on available data and minimum training requirements.
     Each fold uses a fixed-size training window that advances with the fold.
@@ -21,7 +21,7 @@ class TimeSeriesCV:
     def __init__(self, config: ForecastConfig):
         """
         Initialize CV splitter.
-        
+
         Parameters:
         -----------
         config : ForecastConfig
@@ -94,10 +94,10 @@ class TimeSeriesCV:
         Tuning folds for tuning at a given horizon (--horizon of the XGBoost tuning
         scripts). `splits` = split(tune_df, horizon), cutoff = get_cutoff_date(full data) (the last
         tuning hour). The tuning PERIOD is the same for every horizon: the last config.tune_folds x 24
-        hours up to the cutoff (91 days), the period of the 24-h tuning.
+        hours up to the cutoff, the period of the 24-h tuning.
         Kept: the folds whose whole test window lies in that period and that have an observed hour.
-          - 24 h: the last 91 daily folds, identical to tune_fold_indices (checked in the tests)
-          - 48 h / 168 h: every window in the period (45 / 13 windows; non-overlapping, as in the evaluation)
+          - 24 h: the last config.tune_folds daily folds, identical to tune_fold_indices (checked in the tests)
+          - 48 h / 168 h: every window in the period (non-overlapping, as in the evaluation)
           - 6 h (shorter than a day): one window per day, its start hour rotating over the day
             (00, 06, 12, 18, 00, ...), so the number of fits equals the 24-h tuning and every start
             hour of the evaluation is tuned on
@@ -155,11 +155,11 @@ class TimeSeriesCV:
     ) -> List[Tuple[pd.DataFrame, pd.DataFrame]]:
         """
         Generate train/test splits for time series cross-validation.
-        
+
         Dynamically calculates the first fold date and number of folds
         based on available data. Tracks which folds contain imputed data.
         Uses all available data from the first fold date onward.
-        
+
         Parameters:
         -----------
         df : pd.DataFrame
@@ -173,13 +173,12 @@ class TimeSeriesCV:
             instead of dropping it. Used for evaluation (run_experiments.py),
             so every horizon covers the full evaluation period. Tuning scripts
             use the default (full-horizon folds only).
-            
+
         Returns:
         --------
         List[Tuple[pd.DataFrame, pd.DataFrame]]
             List of (train_df, test_df) tuples, one per fold
         """
-        # Validate input
         if self.config.date_col not in df.columns:
             raise ValueError(f"Column '{self.config.date_col}' not found in dataframe")
         
@@ -190,18 +189,14 @@ class TimeSeriesCV:
         data_start = df[self.config.date_col].min()
         data_end = df[self.config.date_col].max()
 
-        # Use get_cutoff_date as single source of truth for first fold date
         first_fold_date = self.get_cutoff_date(df)
         
-        # Calculate available testing hours
         total_hours = len(df)
         available_for_testing = total_hours - self.config.n_train_samples
         
-        # Calculate maximum possible folds for this horizon
         longest_horizon = max(self.config.horizons)
         max_possible_folds = int(np.floor(available_for_testing / longest_horizon))
         
-        # Store for reporting
         self._first_fold_date = first_fold_date
         self._actual_n_folds = None  # set after loop
         self._imputed_fold_info = []
@@ -216,12 +211,10 @@ class TimeSeriesCV:
             print(f"  Requested folds: {self.config.n_folds}")
             print("  Using all available data from first fold date onward")
   
-        # Generate splits — run until data is exhausted
         splits = []
         fold = 0
 
         while True:
-            # Calculate fold boundaries
             test_start = first_fold_date + pd.Timedelta(hours=fold * horizon)
             test_end = test_start + pd.Timedelta(hours=horizon)
             
@@ -279,7 +272,6 @@ class TimeSeriesCV:
         if self.config.verbose:
             print(f"  Actual folds generated: {self._actual_n_folds}")
 
-        # Report imputation summary
         imputed_folds = [info for info in self._imputed_fold_info if info['test_imputed'] > 0]
         if imputed_folds and self.config.verbose:
             print("\n  Imputation info:")
@@ -292,12 +284,12 @@ class TimeSeriesCV:
     def get_split_info(self, splits: List[Tuple[pd.DataFrame, pd.DataFrame]]) -> pd.DataFrame:
         """
         Get summary information about the splits including imputation info.
-        
+
         Parameters:
         -----------
         splits : List[Tuple[pd.DataFrame, pd.DataFrame]]
             List of (train_df, test_df) tuples
-            
+
         Returns:
         --------
         pd.DataFrame
@@ -315,7 +307,6 @@ class TimeSeriesCV:
                 'test_end': test_df[self.config.date_col].max()
             }
             
-            # Add imputation info if available
             if i < len(self._imputed_fold_info):
                 fold_info['train_imputed'] = self._imputed_fold_info[i]['train_imputed']
                 fold_info['test_imputed'] = self._imputed_fold_info[i]['test_imputed']
@@ -324,19 +315,6 @@ class TimeSeriesCV:
             
         return pd.DataFrame(info)
     
-    def get_imputation_summary(self) -> pd.DataFrame:
-        """
-        Get summary of imputed data across all folds.
-        
-        Returns:
-        --------
-        pd.DataFrame
-            Summary of imputation by fold
-        """
-        if not self._imputed_fold_info:
-            return pd.DataFrame()
-        
-        return pd.DataFrame(self._imputed_fold_info)
 
 
 def tuning_folds(cv: "TimeSeriesCV", tune_df: pd.DataFrame, config, horizon: Optional[int],
@@ -355,17 +333,11 @@ def tuning_folds(cv: "TimeSeriesCV", tune_df: pd.DataFrame, config, horizon: Opt
 
 def stat_tuning_folds(cv: "TimeSeriesCV", tune_df: pd.DataFrame, config, cutoff_date) -> Tuple[list, List[int]]:
     """(splits, tuning fold indices) of the ARIMA, SARIMAX, Prophet and NeuralProphet tuning at
-    config.tune_horizon: 24 h = the main tuning (last config.tune_folds daily folds); any other
-    horizon = the windows of the XGBoost tuning at that horizon (tuning_folds), in the same period."""
+    config.tune_horizon: the same windows as the XGBoost tuning at that horizon (tuning_folds)."""
     if int(config.tune_horizon) == 24:
         splits = cv.split(tune_df, 24)
         return splits, (cv.tune_fold_indices(splits) if splits else [])
     return tuning_folds(cv, tune_df, config, int(config.tune_horizon), cutoff_date)
-
-
-def stat_horizon_tag(config) -> str:
-    """'' for the main 24-h tuning, '_h<H>' for the tuning at another horizon (TUNE_HORIZON)."""
-    return "" if int(config.tune_horizon) == 24 else f"_h{int(config.tune_horizon)}"
 
 
 def params_file_tag(config, horizon: Optional[int]) -> str:

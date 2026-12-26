@@ -1,5 +1,5 @@
 """
-Statistical forecasting models - FIXED VERSION.
+ARIMA, SARIMAX and seasonal naive forecasts, and the rule for failed fits.
 """
 import numpy as np
 import pandas as pd
@@ -51,12 +51,8 @@ def trend_from_intercept(
 # Failed fits of the state-space models (ARIMA, SARIMAX): one fixed rule, applied to every window.
 # A window's fit has failed if fitting raises a numerical error (np.linalg.LinAlgError) or if its
 # forecast is not finite or exceeds FAILED_FIT_FACTOR times the largest absolute demand of the lookback
-# window (a diverged optimisation; seen in 4 of 2,054 ARIMA windows of Washington 2024-2025: 2 of 1,456 at h = 6,
-# 1 of 364 at h = 24 and 1 of 52 at h = 168; results/paper/failed_fits.txt).
-# A failed window gets the weekly Seasonal Naive forecast (lag 168), the benchmark of the MASE, as the
-# fallback model of benchmark libraries do (e.g. StatsForecast's fallback_model). Each fallback is printed
-# with the tag [FAILED FIT -> SEASONAL NAIVE]; count them in the log, or in the forecasts files
-# (forecast = demand 168 h earlier).
+# window (results/paper/failed_fits.txt).
+# A failed window gets the weekly seasonal naive forecast (lag 168); the log prints [FAILED FIT -> SEASONAL NAIVE].
 FAILED_FIT_FACTOR = 10
 FALLBACK_PERIOD = 168
 
@@ -87,13 +83,12 @@ class SeasonalNaiveForecaster(BaseForecaster):
     Seasonal naive baseline.
     
     Forecasts by repeating the pattern from seasonal_period steps ago.
-    For hourly data with daily seasonality, uses lag 24.
     """
     
     def __init__(self, seasonal_period: int = 24, name: str = "Seasonal_Naive"):
         """
         Initialize seasonal naive forecaster.
-        
+
         Parameters:
         -----------
         seasonal_period : int
@@ -134,7 +129,7 @@ class ARIMAForecaster(BaseForecaster):
     def __init__(self, order: tuple = (2, 1, 2), freq: str = 'h', trend: Optional[str] = None):
         """
         Initialize ARIMA forecaster.
-        
+
         Parameters:
         -----------
         order : tuple
@@ -183,11 +178,9 @@ class ARIMAForecaster(BaseForecaster):
 class SARIMAXForecaster(BaseForecaster):
     """
     SARIMAX model wrapper.
-    
+
     Seasonal ARIMA with eXogenous regressors.
     Supports weather covariates.
-    
-    FIXED: Proper datetime index handling to eliminate statsmodels warnings.
     """
 
     # One fit per fold, single-threaded statsmodels: the folds are fitted in
@@ -203,7 +196,7 @@ class SARIMAXForecaster(BaseForecaster):
     ):
         """
         Initialize SARIMAX forecaster.
-        
+
         Parameters:
         -----------
         order : tuple
@@ -292,7 +285,7 @@ class SARIMAXForecaster(BaseForecaster):
     def predict(self, horizon: int, X_future: Optional[pd.DataFrame] = None) -> np.ndarray:
         """
         Generate SARIMAX forecast with future covariates.
-        
+
         Parameters:
         -----------
         horizon : int
@@ -333,7 +326,7 @@ class SARIMAXForecaster(BaseForecaster):
 
 
 # ---------------------------------------------------------------------------
-# Covariate variants of SARIMAX (every model with every covariate set)
+# Covariate variants of SARIMAX
 # ---------------------------------------------------------------------------
 class SARIMAXForecaster_NoWeather(SARIMAXForecaster):
     """SARIMAX without covariates (S1): the same seasonal ARIMA, no exogenous regressors.

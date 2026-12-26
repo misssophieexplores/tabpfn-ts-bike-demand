@@ -78,7 +78,7 @@ class TestCV:
         cutoff = cv.get_cutoff_date(df)
         tune_df = df[df["timestamp"] <= cutoff]
         splits = cv.split(tune_df, config.tune_horizon)
-        assert len(splits) == config.tune_folds  # one year: exactly 90 tune folds
+        assert len(splits) == config.tune_folds  # one year: exactly the tune folds
         for train_df, test_df in splits:
             assert test_df["timestamp"].max() <= cutoff
             assert train_df["timestamp"].max() <= cutoff
@@ -266,7 +266,6 @@ def test_trend_from_intercept_mapping():
 # SARIMAX selection: converged candidates only
 # ----------------------------------------------------------------------
 def _candidates():
-    # lowest MAE did not converge on 48 of 90 folds
     def c(order, sorder, mae, nc):
         return {"order": order, "seasonal_order": sorder, "with_intercept": True, "trend": "c",
                 "status": "ok", "mae_mean": mae, "rmse_mean": mae * 1.3, "non_converged_folds": nc}
@@ -337,5 +336,5 @@ def test_weekly_seasonal_naive():
     assert m.name == "Seasonal_Naive_Weekly" and not m.use_covariates
     assert SeasonalNaiveForecaster().name == "Seasonal_Naive"
     cfg = get_config()
-    assert cfg.mase_seasonal_period == 168 and cfg.baseline_model == "Seasonal_Naive_Weekly"
+    assert cfg.mase_seasonal_period == 24 and cfg.baseline_model == "Seasonal_Naive"
     assert cfg.results_version == os.environ["RESULTS_VERSION"]

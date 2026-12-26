@@ -14,7 +14,7 @@ import pytest
 
 ROOT = Path(__file__).resolve().parents[2]
 SCRIPT = (ROOT / "run_paper_experiments.sh").read_text(encoding="utf-8")
-SETTINGS = ("PROTOCOL", "REPETITION", "MODEL_SEED", "WEATHER_SEED", "RESULTS_VERSION", "TRAIN_HOURS", "N_FOLDS",
+SETTINGS = ("REPETITION", "MODEL_SEED", "WEATHER_SEED", "RESULTS_VERSION", "TRAIN_HOURS", "N_FOLDS",
             "TUNE_FOLDS", "SCALE_ON_HISTORY", "DIRECT_ORIGIN_STRIDE", "TRAIN_LOSS", "ONLY_SCENARIOS",
             "ONLY_HORIZONS", "STAT_PER_HORIZON", "TUNE_HORIZON")
 
@@ -72,7 +72,7 @@ with contextlib.redirect_stdout(io.StringIO()):
         load_and_prepare_data(c)            # adds holiday and season to the covariates
         n.append(len(build_models(c)))
 print(json.dumps(dict(paper=PAPER_MODEL_KEYS, appendix=APPENDIX_MODEL_KEYS, n=n, version=c.results_version,
-                      seed=c.degradation_seed, protocol=c.protocol, scenarios=list(c.degradation_scales))))
+                      seed=c.degradation_seed, scenarios=list(c.degradation_scales))))
 """)
     keys = set()
     for call in re.findall(r'^\s*(?:for r in [\d ]+; do )?run (\w+) .*"([^"]+)"(?:; done)?$', SCRIPT, flags=re.M):
@@ -80,5 +80,5 @@ print(json.dumps(dict(paper=PAPER_MODEL_KEYS, appendix=APPENDIX_MODEL_KEYS, n=n,
     assert set(got["paper"]) == {k for appendix, k in keys if not appendix}
     assert set(got["appendix"]) == {k for appendix, k in keys if appendix}
     assert got["n"] == [len(got["paper"])] * 3
-    assert (got["version"], got["seed"], got["protocol"]) == ("run_2184h_rep0", 42, "paper1r")
+    assert (got["version"], got["seed"]) == ("run_2184h_rep0", 42)
     assert got["scenarios"] == ["degraded", "degraded_x150", "degraded_x200"]

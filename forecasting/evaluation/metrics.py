@@ -24,14 +24,14 @@ class MetricsCalculator:
     def mae(y_true: np.ndarray, y_pred: np.ndarray) -> float:
         """
         Mean Absolute Error.
-        
+
         Parameters:
         -----------
         y_true : np.ndarray
             Actual values
         y_pred : np.ndarray
             Predicted values
-            
+
         Returns:
         --------
         float
@@ -43,14 +43,14 @@ class MetricsCalculator:
     def rmse(y_true: np.ndarray, y_pred: np.ndarray) -> float:
         """
         Root Mean Squared Error.
-        
+
         Parameters:
         -----------
         y_true : np.ndarray
             Actual values
         y_pred : np.ndarray
             Predicted values
-            
+
         Returns:
         --------
         float
@@ -68,10 +68,10 @@ class MetricsCalculator:
     ) -> float:
         """
         Mean Absolute Scaled Error.
-        
+
         Scales forecast error by naive seasonal forecast error on training set.
         Values < 1 indicate better than naive seasonal forecast.
-        
+
         Parameters:
         -----------
         y_true : np.ndarray
@@ -86,21 +86,18 @@ class MetricsCalculator:
             True = observed training value. Seasonal-naive pairs
             (t, t - seasonal_period) are used for scaling only if both values
             are observed; imputed training values are excluded.
-            
+
         Returns:
         --------
         float
             MASE value
         """
-        # Calculate naive seasonal forecast error on training set
         mae_naive = MetricsCalculator.naive_scale(y_train, seasonal_period, train_mask)
         if np.isnan(mae_naive):
             return float("nan")
         
-        # Calculate forecast error
         mae_forecast = np.mean(np.abs(y_true - y_pred))
         
-        # Return scaled error
         if mae_naive == 0:
             return np.inf
         return float(mae_forecast / mae_naive)
@@ -133,14 +130,14 @@ class MetricsCalculator:
         Per step: |y - yhat| / ((|y| + |yhat|) / 2), averaged, times 100.
         Range [0, 200]: a step with y = 0 and yhat != 0 contributes 200;
         a step with y = yhat = 0 contributes 0.
-        
+
         Parameters:
         -----------
         y_true : np.ndarray
             Actual values
         y_pred : np.ndarray
             Predicted values
-            
+
         Returns:
         --------
         float
@@ -148,7 +145,6 @@ class MetricsCalculator:
         """
         denominator = (np.abs(y_true) + np.abs(y_pred)) / 2
         
-        # Avoid division by zero
         mask = denominator != 0
         with np.errstate(divide="ignore", invalid="ignore"):
             smape_values = np.where(
@@ -392,7 +388,7 @@ class MetricsCalculator:
         Note: win_rate and skill_score operate across tasks (error vectors),
         not on individual series. Use them separately after collecting
         per-task errors across models.
-        
+
         Parameters:
         -----------
         y_true : np.ndarray
@@ -408,8 +404,8 @@ class MetricsCalculator:
             True = observed training value (MASE scaling, see mase()).
         seasonal_period : int
             Lag of the seasonal naive that scales MASE (the experiments pass
-            config.mase_seasonal_period: 168 = weekly; 24 with PROTOCOL=paper1r).
-            
+            config.mase_seasonal_period).
+
         Returns:
         --------
         Dict[str, float]
@@ -485,8 +481,7 @@ class MetricsCalculator:
         # (it ignores covariates). So broadcast the baseline error across
         # scenarios — look it up by (dataset, horizon), dropping the scenario
         # level — so every model task (clean OR degraded) is compared against
-        # the same Seasonal Naive error. A degraded covariate model thus
-        # measures "actual weather forecast vs the seasonal naive".
+        # the same Seasonal Naive error.
         match_cols = [c for c in task_cols if c != "weather_scenario"]
         if not match_cols:
             match_cols = task_cols  # no scenario dim; match on full key
@@ -549,9 +544,6 @@ class MetricsCalculator:
 
             for scenario in scenarios:
                 in_scen = scen_of_row == scenario
-                # Both non-NaN AND in this scenario. Baseline is broadcast by
-                # (dataset, horizon), so a degraded covariate model compares
-                # against the same clean Seasonal Naive error.
                 valid = in_scen & ~(np.isnan(model_errors) | np.isnan(baseline_errors))
 
                 if valid.sum() < 2:
@@ -608,54 +600,3 @@ class MetricsCalculator:
         out = Path(output_dir) / f"comparative_metrics_{version}.csv"
         combined.to_csv(out, index=False)
         return combined
-
-## NOT USED YET
-@staticmethod
-def compute_pairwise_win_rate_matrix(
-    results_df: pd.DataFrame,
-    error_column: str = "MASE_mean",
-    task_keys: tuple = ("horizon", "weather_scenario"),
-) -> pd.DataFrame:
-    """
-    Full pairwise win-rate matrix W where W[j, k] is the fraction of
-    tasks on which model j beats model k (half-credit for ties).
-
-    Diagonal is set to 0.5 (tie vs. self). Off-diagonal cells use only
-    tasks where both models j and k have a non-NaN error.
-
-    Parameters
-    ----------
-    results_df : pd.DataFrame
-        Aggregated results, one row per (model, *task_keys).
-    error_column : str
-        Column to use as the per-task error (default: 'MASE_mean').
-    task_keys : tuple of str
-        Columns that jointly identify a task.
-
-    Returns
-    -------
-    pd.DataFrame
-        Square DataFrame indexed and columned by model name, values in [0, 1].
-    """
-    pivot = results_df.pivot_table(
-        index=list(task_keys),
-        columns="model",
-        values=error_column,
-    )
-    models = pivot.columns.tolist()
-    mat = pd.DataFrame(np.nan, index=models, columns=models, dtype=float)
-
-    for j in models:
-        for k in models:
-            if j == k:
-                mat.loc[j, k] = 0.5
-                continue
-            ej = pivot[j]
-            ek = pivot[k]
-            valid = ej.notna() & ek.notna()
-            if valid.sum() < 1:
-                continue
-            mat.loc[j, k] = MetricsCalculator.win_rate(
-                ej[valid].values, ek[valid].values
-            )
-    return mat

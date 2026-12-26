@@ -1,5 +1,5 @@
 """Dataset figure of the paper: daily rentals per city, 2024-2025, with the evaluation year 2025,
-the 91-day tuning period and the 91-day lookback window.
+the tuning period and the lookback window.
 
     python analysis/figure_datasets.py [--out <file.pdf>]
 
@@ -49,7 +49,7 @@ TUNE_DAYS = 91
 LOOKBACK_DAYS = 91
 AXIS_DAYS = LOOKBACK_DAYS + TUNE_DAYS + EVAL_HOURS // 24   # only the hours the design uses
 
-FIG_W, FIG_H = 6.5, 3.6  # inches (flat enough for text on the same page)
+FIG_W, FIG_H = 6.5, 3.6  # inches
 
 LINE_COLOR = "#1d2b3a"
 MARKER = dict(marker="o", markersize=3.2, markerfacecolor="white", markeredgecolor=LINE_COLOR, markeredgewidth=0.7)
@@ -58,7 +58,6 @@ SWATCH_EDGE = "0.55"
 # label, span style; order = time order
 # Fills from PRGn, the colormap of the paper's heatmaps: not used = PRGn neutral (0.50),
 # tuning = PRGn green (0.72), evaluation = PRGn purple (0.42); lookback = grey + hatching.
-# Also separate in greyscale (L*: 97 / 79 / 89; lookback 72 + hatching) and for red-green colour blindness.
 PERIODS = [
     (f"First lookback window ({LOOKBACK_DAYS} days)", dict(facecolor="#b0b0b0", edgecolor="#5f5f5f", hatch="//////")),
     (f"Tuning period ({TUNE_DAYS} days)", dict(facecolor="#96d192")),

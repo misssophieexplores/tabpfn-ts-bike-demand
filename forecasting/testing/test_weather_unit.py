@@ -15,7 +15,6 @@ from config import ForecastConfig
 from weather.weather_degradation import prepare_degradation_parameters
 from weather.weather_processor import WeatherProcessor
 
-# Noise-magnitude sensitivity scenarios: not in the default config, but the mechanism stays available and tested.
 SENSITIVITY_SCALES = {"degraded": 1.0, "degraded_x050": 0.5, "degraded_x150": 1.5}
 
 
@@ -70,7 +69,7 @@ CITIES = ("seoul_2024_2025", "london_2024_2025", "washington_2024_2025")
 
 
 def _city_config(city):
-    """City config; every calibration run may be replayed (nwp_past_runs_only is tested in test_revision_unit.py)."""
+    """City config; every calibration run may be replayed (nwp_past_runs_only is tested in test_run_settings_unit.py)."""
     config = importlib.import_module("cities").get_config(city)
     config.nwp_past_runs_only = False
     return config
@@ -232,8 +231,7 @@ class TestMeasuredNWPModel:
                 assert np.isfinite(arr[:, 1:169]).all()
             assert np.isfinite(model.miss_rate_intensity[:, 1:169]).all()
             assert np.isfinite(model.miss_rate_intensity_seasonal[:, :, 1:169]).all()
-            # The measured effect motivating the two-class model: light
-            # precipitation is missed more often at 24 h in every city.
+            # Light precipitation is missed more often at 24 h in every city.
             assert model.miss_rate_intensity[0, 24] > model.miss_rate_intensity[1, 24]
             ref = json.loads(model.summary)["precipitation"]["reference"]
             assert "era5" in ref.lower()
@@ -243,7 +241,7 @@ class TestMeasuredNWPModel:
     def test_rain_intensity_switch_changes_miss_detection(self):
         """With intensity dependence on, the same random draw can miss light
         precipitation and detect >=1 mm/h precipitation. With it off both
-        hours use the same previous overall miss rate."""
+        hours use the same overall miss rate."""
         model = load_error_model(_city_config("seoul_2024_2025").nwp_calibration_file)
         intensity = model.rain_miss_rates(196, seasonal=True, intensity_dependent=True)
         L = 24
@@ -664,7 +662,7 @@ class TestMeasuredNWPModel:
             for fold in range(10):
                 df = _synthetic_city_data(cfg, pd.Timestamp("2016-01-05") + pd.Timedelta(hours=53 * fold),
                                           720 + 48, seed=fold, rain_every=5)
-                df[tcol] = -5.0                                       # cold: the old code moved rain to snow
+                df[tcol] = -5.0                                       # cold
                 df[scol] = np.where(df.index < 720, 4.0 + fold, 0.0)  # snow on the ground until the issue time
                 train, test = df.iloc[:720], df.iloc[720:].reset_index(drop=True)
                 proc.prepare_weather_data(train, "degraded", horizon=48, fold_idx=fold, split="train")

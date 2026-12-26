@@ -1,40 +1,23 @@
 """
-Weather Degradation Baseline Experiments
-
-Runs complete baseline with weather scenarios:
-- clean_only: 7 degradable variables + holiday + season, no degradation
-- degraded: same columns, forecast errors on the 7 degradable variables
-  (robustness test)
-- further degraded scenarios only if added to config.degradation_scales
-  (noise-magnitude sensitivity, e.g. degraded_x150; not run by default)
-
-Optimizations:
-- Models without covariates automatically skipped in the degraded scenarios
-- On-the-fly degradation (no pre-computed files)
-- Full reproducibility with seed=42
-
-Called by main.py, once per city.
+Runs the models of one city in the weather scenarios of config.py. Called by main.py.
 """
 import sys
 from pathlib import Path
 
-# Add parent directory to path if needed
 sys.path.insert(0, str(Path(__file__).parent))
 
-from run_experiments import ForecastingExperiment, load_and_prepare_data, build_models, compute_and_log_comparative_metrics  # noqa: F401 (main.py may import it from here)
+from run_experiments import ForecastingExperiment, build_models, load_and_prepare_data
 
 
 def main(config=None, no_confirm=False, model_keys=None):
-    """Main execution for weather degradation baseline.
+    """Run the models of one city.
 
     Parameters
     ----------
     config : ForecastConfig
-        City config (use get_config() from config_<city>.py). Required:
-        raises ValueError if None.
+        City config (get_config() of config_<city>.py). Required.
     no_confirm : bool, optional
-        Skip the interactive confirmation prompt. Set to True when called
-        programmatically from main.py so cluster jobs don't hang.
+        Skip the confirmation prompt (main.py sets True).
     model_keys : list of str, optional
         Only these models (keys of run_experiments.MODEL_KEYS). None = PAPER_MODEL_KEYS.
     """
@@ -46,19 +29,14 @@ def main(config=None, no_confirm=False, model_keys=None):
         )
 
 
-    # Load data
     df, dataset_name = load_and_prepare_data(config)
     if config.dataset_name is None:
         config.dataset_name = dataset_name
     if config.experiment_name is None or config.experiment_name.startswith("None"):
         config.experiment_name = f"{config.dataset_name}_{config.results_version}"
 
-    # All models, with the tuned parameters from the params files in the city
-    # config (same construction as in the tests)
     all_models = build_models(config, model_keys)
 
-    # Scenarios to run: clean_only (7 degradable vars + holiday + season, no
-    # degradation), then every degraded scenario in config.degradation_scales
     scenarios = ["clean_only"] + list(config.degradation_scales)
     if config.only_scenarios:          # ONLY_SCENARIOS
         unknown = [s for s in config.only_scenarios if s not in scenarios]
@@ -73,7 +51,6 @@ def main(config=None, no_confirm=False, model_keys=None):
             print("Aborted.")
             return
     
-    # Run experiments
     experiment = ForecastingExperiment(
         config=config,
         output_dir=config.output_dir,
@@ -88,7 +65,6 @@ def main(config=None, no_confirm=False, model_keys=None):
             verbose=config.verbose
         )
         
-        # Display summary
         if config.verbose and len(results_df) > 0:
             print("\nBy Model and Scenario:")
             summary = results_df.groupby(['model', 'weather_scenario'])[
@@ -123,7 +99,6 @@ def main(config=None, no_confirm=False, model_keys=None):
                         print(f"  {model_name:20s}: {clean_mae:6.1f} → {deg_mae:6.1f} "
                               f"({impact:+6.1f}, {impact_pct:+5.1f}%)")
         
-        # Save results
         output_file = experiment.save_results(results_df)
         print(f"\nResults saved to: {output_file}")
         detailed = f"{config.output_dir}/detailed_results_master_{config.results_version}.csv"

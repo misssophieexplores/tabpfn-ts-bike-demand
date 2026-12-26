@@ -3,9 +3,13 @@
 fetch_nwp_data.py - download NWP forecasts and observations for the
 bike-demand forecast-error calibration (Seoul, London, Washington DC).
 
+Not needed to reproduce the paper: its calibration files are in weather/nwp/calibration/. The last run
+downloaded is 13 days before today, so a new download gives another calibration than that of the paper
+(its runs: build_nwp_calibration.py).
+
 Run this on a computer with normal internet access:
 
-    pip install requests eccodes        # eccodes only needed for --only gefs
+    pip install requests
     python fetch_nwp_data.py            # everything the calibration needs
     python fetch_nwp_data.py --check    # 1 test request per source, then exit
 
@@ -18,30 +22,21 @@ Sources (all free, no account):
      since 2024-03-14, lead 0-192 h, 6 variables incl. visibility.
      https://open-meteo.com/en/docs/single-runs-api   (CC-BY 4.0, non-commercial)
   2. Open-Meteo Historical Weather API - ERA5 family reanalysis at the same
-     points, for the data years and for 2024-2026 (reference / "truth" that
-     is the source of the weather covariates).
+     points, for the period of the runs (reference of the errors).
      https://open-meteo.com/en/docs/historical-weather-api
   3. NOAA ISD hourly station observations: Seoul 47108, London Heathrow
      03772, Washington Reagan National 72405-13743.
      https://www.ncei.noaa.gov/data/global-hourly/access/
-  4. Optional, not used in the paper (--only gefs): NOAA GEFSv12 reforecast, control member c00,
-     00 UTC runs, lead 3-180 h every 3 h, nearest 0.25 deg point.
-     https://noaa-gefs-retrospective.s3.amazonaws.com  (NOAA Open Data)
 
-Raw downloads are kept under nwp_data/raw (GEFS GRIB subsets can be large,
-see --discard-grib). Every GEFS byte range is logged with its SHA-256 in
-nwp_data/extracted/gefs_manifest.csv so each value can be re-downloaded.
+Raw downloads are kept under nwp_data/raw.
 """
 
 import argparse
 import csv
 import datetime as dt
-import hashlib
 import io
 import json
 import os
-import re
-import shutil
 import signal
 import sys
 import threading
@@ -54,7 +49,7 @@ from cities import CITIES as _REGISTRY  # noqa: E402
 
 def utcnow():
     return dt.datetime.now(dt.timezone.utc).replace(tzinfo=None)
-from concurrent.futures import ThreadPoolExecutor, as_completed
+from concurrent.futures import ThreadPoolExecutor
 
 try:
     import requests
@@ -78,30 +73,12 @@ ISD_URL_AWS = "https://noaa-global-hourly-pds.s3.amazonaws.com/{year}/{station}.
 def is_isd_csv(content: bytes) -> bool:
     """True for a real ISD global-hourly CSV (header starts with "STATION"), False for an HTML error page."""
     return content.lstrip()[:12].replace(b'"', b"").startswith(b"STATION")
-GEFS_URL = ("https://noaa-gefs-retrospective.s3.amazonaws.com/GEFSv12/reforecast/"
-            "{y}/{ymdh}/c00/Days:1-10/{var}_{ymdh}_c00.grib2")
-
 OM_SINGLE_VARS = ["temperature_2m", "relative_humidity_2m", "wind_speed_10m",
                   "shortwave_radiation", "precipitation", "visibility"]
 OM_ARCHIVE_VARS = ["temperature_2m", "relative_humidity_2m", "wind_speed_10m",
                    "shortwave_radiation", "precipitation"]      # archive has no visibility
-OM_REPLICA_VARS = OM_ARCHIVE_VARS + ["rain", "snowfall"]
-
 ECMWF_FIRST_RUN = dt.datetime(2024, 3, 14, 0)
-SINGLE_RUN_HOURS = 192          # request lead 0..192 h of each run
 LAG_DAYS_FOR_OBS = 13           # last run used = today - 13 days (192 h + ERA5 delay)
-
-# GEFS: fields = (file variable, GRIB name, GRIB level text)
-GEFS_FIELDS = [
-    ("tmp_2m", "TMP", "2 m above ground"),
-    ("spfh_2m", "SPFH", "2 m above ground"),
-    ("pres_sfc", "PRES", "surface"),
-    ("ugrd_hgt", "UGRD", "10 m above ground"),
-    ("vgrd_hgt", "VGRD", "10 m above ground"),
-    ("dswrf_sfc", "DSWRF", "surface"),
-    ("apcp_sfc", "APCP", "surface"),
-]
-GEFS_MAX_LEAD = 180             # 168 h horizon + up to 12 h model-run age
 
 # Open-Meteo free tier: 600/min, 5000/h, 10000/day (weighted calls).
 OM_SECONDS_PER_CALL = 0.8       # -> at most 4500 weighted calls per hour
@@ -303,18 +280,12 @@ def run_openmeteo(outdir, end_run, do_archive=True, do_single=True):
     if do_archive:
         log("Open-Meteo archive (reanalysis reference) ...")
         for city, c in CITIES.items():
-            d0 = dt.date.fromisoformat(c["data_start"])
-            d1 = dt.date.fromisoformat(c["data_end"]) + dt.timedelta(days=8)
             r0 = ECMWF_FIRST_RUN.date()
             r1 = min(end_run.date() + dt.timedelta(days=9), today - dt.timedelta(days=6))
             jobs = [
-                # same source family as the London/DC training covariates
-                ("datayears_era5seamless", "era5_seamless", d0, d1, OM_ARCHIVE_VARS, True),
                 ("recent_era5seamless", "era5_seamless", r0, r1, OM_ARCHIVE_VARS, True),
                 # IFS-analysis based best match (2017+), higher resolution
                 ("recent_bestmatch", "best_match", r0, r1, OM_ARCHIVE_VARS, True),
-                # default settings, to check against the columns in your datasets
-                ("datayears_default_replica", None, d0, d1, OM_REPLICA_VARS, False),
             ]
             for tag, model, s, e, vars_, raw in jobs:
                 if STOP.is_set():
@@ -413,331 +384,7 @@ def run_isd(outdir, end_run):
 
 
 # --------------------------------------------------------------------------
-# 4. GEFSv12 reforecast (control member), byte-range GRIB subsets
-# --------------------------------------------------------------------------
-IDX_TIME = re.compile(r"^(?:(\d+)-)?(\d+) (hour|day) (?:(acc|ave|max|min) )?fcst$")
-
-
-def parse_idx(text):
-    """wgrib2-style index -> list of dicts with byte ranges and step info."""
-    rows = []
-    lines = [l for l in text.splitlines() if l.strip()]
-    for i, line in enumerate(lines):
-        p = line.split(":")
-        if len(p) < 6:
-            continue
-        off = int(p[1])
-        nxt = int(lines[i + 1].split(":")[1]) - 1 if i + 1 < len(lines) else None
-        ft = p[5].strip()
-        m = IDX_TIME.match(ft)
-        if ft == "anl":
-            s0 = s1 = 0; kind = "instant"
-        elif m:
-            mult = 24 if m.group(3) == "day" else 1
-            s1 = int(m.group(2)) * mult
-            s0 = int(m.group(1)) * mult if m.group(1) else s1
-            kind = m.group(4) or "instant"
-        else:
-            continue
-        rows.append(dict(n=int(p[0]), start=off, end=nxt, var=p[3], level=p[4],
-                         step0=s0, step1=s1, kind=kind, line=line))
-    return rows
-
-
-def merge_ranges(rows):
-    """Merge adjacent byte ranges to reduce the number of HTTP requests."""
-    rows = sorted(rows, key=lambda r: r["start"])
-    groups = []
-    for r in rows:
-        if groups and groups[-1][-1]["end"] is not None and \
-                groups[-1][-1]["end"] + 1 == r["start"]:
-            groups[-1].append(r)
-        else:
-            groups.append([r])
-    return groups
-
-
-class GribDecoder:
-    """Nearest-grid-point values from single GRIB2 messages (eccodes or pygrib).
-
-    For regular lat/lon grids the nearest point is computed from the grid
-    definition (exact, fast); other grids fall back to eccodes' find_nearest.
-    Decoding is serialised with a lock (ecCodes is not guaranteed thread-safe).
-    """
-    LOCK = threading.Lock()
-
-    def __init__(self):
-        self.backend = None
-        try:
-            import eccodes  # noqa
-            self.ec = eccodes
-            self.backend = "eccodes"
-        except Exception:
-            try:
-                import pygrib  # noqa
-                import numpy  # noqa
-                self.pg = pygrib
-                self.np = numpy
-                self.backend = "pygrib"
-            except Exception:
-                self.backend = None
-
-    @staticmethod
-    def _regular_index(g, lat, lon):
-        """g: dict of grid keys. Returns (flat index, grid lat, grid lon)."""
-        ni, nj = g["Ni"], g["Nj"]
-        la0, lo0 = g["la0"], g["lo0"]
-        di, dj = g["di"], g["dj"]
-        if g["jpos"]:
-            j = int(round((lat - la0) / dj))
-            glat = la0 + j * dj
-        else:
-            j = int(round((la0 - lat) / dj))
-            glat = la0 - j * dj
-        if g["ineg"]:
-            i = int(round(((lo0 - lon) % 360.0) / di))
-            glon = lo0 - i * di
-        else:
-            i = int(round(((lon - lo0) % 360.0) / di))
-            glon = lo0 + i * di
-        if i >= ni:          # wrap-around at the date line
-            i -= ni
-        if not (0 <= i < ni and 0 <= j < nj):
-            raise ValueError("point outside grid")
-        glon = ((glon + 180.0) % 360.0) - 180.0
-        return j * ni + i, glat, glon
-
-    def points(self, msg_bytes, pts):
-        """pts: {name: (lat, lon)} -> ({name: (value, glat, glon, dist_km)}, meta)."""
-        with self.LOCK:
-            if self.backend == "eccodes":
-                return self._points_eccodes(msg_bytes, pts)
-            if self.backend == "pygrib":
-                return self._points_pygrib(msg_bytes, pts)
-        raise RuntimeError("No GRIB decoder: pip install eccodes  (or pygrib)")
-
-    def _points_eccodes(self, msg_bytes, pts):
-        ec = self.ec
-        gid = ec.codes_new_from_message(msg_bytes)
-        try:
-            meta = dict(shortName=ec.codes_get(gid, "shortName"),
-                        stepRange=str(ec.codes_get(gid, "stepRange")),
-                        gridType=ec.codes_get(gid, "gridType"))
-            out = {}
-            if meta["gridType"] == "regular_ll":
-                g = dict(Ni=ec.codes_get(gid, "Ni"), Nj=ec.codes_get(gid, "Nj"),
-                         la0=ec.codes_get(gid, "latitudeOfFirstGridPointInDegrees"),
-                         lo0=ec.codes_get(gid, "longitudeOfFirstGridPointInDegrees"),
-                         di=ec.codes_get(gid, "iDirectionIncrementInDegrees"),
-                         dj=ec.codes_get(gid, "jDirectionIncrementInDegrees"),
-                         jpos=ec.codes_get(gid, "jScansPositively") == 1,
-                         ineg=ec.codes_get(gid, "iScansNegatively") == 1)
-                vals = ec.codes_get_values(gid)
-                for name, (la, lo) in pts.items():
-                    k, gla, glo = self._regular_index(g, la, lo)
-                    out[name] = (float(vals[k]), gla, glo, haversine(la, lo, gla, glo))
-            else:
-                for name, (la, lo) in pts.items():
-                    nn = ec.codes_grib_find_nearest(gid, la, lo)[0]
-                    out[name] = (float(nn["value"]), float(nn["lat"]),
-                                 float(nn["lon"]), float(nn["distance"]))
-            return out, meta
-        finally:
-            ec.codes_release(gid)
-
-    def _points_pygrib(self, msg_bytes, pts):
-        m = self.pg.fromstring(msg_bytes)
-        meta = dict(shortName=m.shortName, stepRange=str(m.stepRange),
-                    gridType=m.gridType)
-        la, lo = m.latlons()
-        vals = m.values
-        out = {}
-        for name, (pla, plo) in pts.items():
-            d = haversine_np(self.np, la, lo, pla, plo)
-            k = int(self.np.argmin(d))
-            out[name] = (float(vals.flat[k]), float(la.flat[k]),
-                         float(((lo.flat[k] + 180) % 360) - 180), float(d.flat[k]))
-        return out, meta
-
-
-def haversine(la1, lo1, la2, lo2):
-    import math
-    la1, lo1, la2, lo2 = map(math.radians, (la1, lo1, la2, lo2))
-    a = math.sin((la2 - la1) / 2) ** 2 + math.cos(la1) * math.cos(la2) * math.sin((lo2 - lo1) / 2) ** 2
-    return 6371.0 * 2 * math.asin(math.sqrt(a))
-
-
-def haversine_np(np, la, lo, pla, plo):
-    la1, lo1, la2, lo2 = map(np.radians, (la, lo, pla, plo))
-    a = np.sin((la2 - la1) / 2) ** 2 + np.cos(la1) * np.cos(la2) * np.sin((lo2 - lo1) / 2) ** 2
-    return 6371.0 * 2 * np.arcsin(np.sqrt(a))
-
-
-GEFS_POINT_HEADER = ["city", "init_utc", "file_var", "step_start_h", "step_end_h",
-                     "kind", "value", "grid_lat", "grid_lon"]
-MANIFEST_HEADER = ["init_utc", "url", "byte_start", "byte_end", "n_messages",
-                   "sha256", "idx_lines"]
-
-
-def city_for_date(d):
-    for city, c in CITIES.items():
-        if dt.date.fromisoformat(c["data_start"]) <= d <= dt.date.fromisoformat(c["data_end"]):
-            return city
-    return None
-
-
-def expected_step_range(x):
-    return str(x["step1"]) if x["kind"] == "instant" else f"{x['step0']}-{x['step1']}"
-
-
-def gefs_one_run(init, outdir, decoder, keep_grib, session):
-    ymdh = f"{init:%Y%m%d%H}"
-    done_flag = os.path.join(outdir, "extracted", "gefs_points", f"{ymdh}.done")
-    if os.path.exists(done_flag):
-        return "cached", 0
-    city = city_for_date(init.date())
-    pts = {city: (CITIES[city]["lat"], CITIES[city]["lon"])}
-    rows_out, manifest, nbytes, mismatches = [], [], 0, []
-    for fvar, gvar, glev in GEFS_FIELDS:
-        url = GEFS_URL.format(y=init.year, ymdh=ymdh, var=fvar)
-        r = http_get(session, url + ".idx", headers=UA, timeout=60)
-        if r.status_code != 200:
-            return f"missing idx {fvar} (HTTP {r.status_code})", nbytes
-        idx = parse_idx(r.text)
-        sel = [x for x in idx if x["var"] == gvar and x["level"] == glev
-               and 0 < x["step1"] <= GEFS_MAX_LEAD]
-        if not sel:
-            return f"no messages for {fvar} in idx", nbytes
-        grib_parts = []
-        for grp in merge_ranges(sel):
-            b0 = grp[0]["start"]
-            b1 = grp[-1]["end"]
-            rng = f"bytes={b0}-{'' if b1 is None else b1}"
-            rr = http_get(session, url, headers=dict(UA, Range=rng), timeout=300)
-            if rr.status_code not in (200, 206):
-                return f"range fetch failed {fvar} HTTP {rr.status_code}", nbytes
-            data = rr.content
-            if b1 is not None and len(data) != b1 - b0 + 1:
-                return f"short read {fvar}: {len(data)} of {b1 - b0 + 1} bytes", nbytes
-            nbytes += len(data)
-            manifest.append([init.isoformat(), url, b0, b1 if b1 is not None else "",
-                             len(grp), hashlib.sha256(data).hexdigest(),
-                             " | ".join(x["line"] for x in grp)])
-            grib_parts.append(data)
-            # split into single GRIB messages using the idx offsets
-            for x in grp:
-                s = x["start"] - b0
-                e = (x["end"] - b0 + 1) if x["end"] is not None else len(data)
-                vals, meta = decoder.points(data[s:e], pts)
-                grib_range = "-".join(t.rstrip("h") for t in str(meta["stepRange"]).split("-"))
-                if grib_range != expected_step_range(x):
-                    mismatches.append(f"{fvar} idx={expected_step_range(x)} "
-                                      f"grib={meta['stepRange']}")
-                for pname, (v, gla, glo, dist) in vals.items():
-                    rows_out.append([pname, init.strftime("%Y-%m-%dT%H:%M"), fvar,
-                                     x["step0"], x["step1"], x["kind"], repr(v),
-                                     round(gla, 4), round(glo, 4)])
-        if keep_grib:
-            atomic_write(os.path.join(outdir, "raw", "gefs", f"{init:%Y}", ymdh,
-                                      f"{fvar}_{ymdh}_c00_sel.grib2"),
-                         b"".join(grib_parts))
-    if mismatches:
-        # never silently accept values whose time window we cannot confirm
-        return "step mismatch between idx and GRIB: " + "; ".join(mismatches[:3]), nbytes
-    buf = io.StringIO()
-    w = csv.writer(buf)
-    w.writerow(GEFS_POINT_HEADER)
-    w.writerows(rows_out)
-    atomic_write(os.path.join(outdir, "extracted", "gefs_points", f"{ymdh}.csv"),
-                 buf.getvalue().encode())
-    buf = io.StringIO()
-    w = csv.writer(buf)
-    w.writerow(MANIFEST_HEADER)
-    w.writerows(manifest)
-    atomic_write(os.path.join(outdir, "extracted", "gefs_manifest", f"{ymdh}.csv"),
-                 buf.getvalue().encode())
-    atomic_write(done_flag, b"ok\n")
-    return "ok", nbytes
-
-
-def gefs_schedule():
-    """All 00 UTC init dates of the three data periods, ordered so that
-    every 4th day comes first, then the days in between (denser passes)."""
-    per_pass = {0: [], 2: [], 1: [], 3: []}
-    for city, c in CITIES.items():
-        d0 = dt.date.fromisoformat(c["data_start"])
-        d1 = dt.date.fromisoformat(c["data_end"])
-        d = d0
-        i = 0
-        while d <= d1:
-            per_pass[i % 4].append(dt.datetime(d.year, d.month, d.day, 0))
-            d += dt.timedelta(days=1)
-            i += 1
-    out = []
-    for k in (0, 2, 1, 3):
-        out += sorted(per_pass[k])
-    return out
-
-
-def run_gefs(outdir, hours_budget, workers, keep_grib, t_start):
-    decoder = GribDecoder()
-    if decoder.backend is None:
-        log("GEFS: no GRIB decoder found -> skipped. Install with:  pip install eccodes")
-        return
-    log(f"GEFS reforecast (GRIB decoder: {decoder.backend}), budget "
-        f"{hours_budget:.1f} h, {workers} parallel downloads")
-    sched = gefs_schedule()
-    todo = [d for d in sched if not os.path.exists(os.path.join(
-        outdir, "extracted", "gefs_points", f"{d:%Y%m%d%H}.done"))]
-    log(f"  {len(sched)} runs in the data periods, {len(todo)} still to do")
-    tl = threading.local()
-
-    def sess():
-        if not hasattr(tl, "s"):
-            tl.s = requests.Session()
-        return tl.s
-
-    total_bytes = 0
-    n_ok = 0
-    t0 = time.time()
-    keep = [keep_grib]
-
-    def job(init):
-        if STOP.is_set() or (time.time() - t_start) / 3600 > hours_budget:
-            return init, "skipped (budget)", 0
-        if keep[0]:
-            free = shutil.disk_usage(outdir).free / 1e9
-            if free < 20:
-                keep[0] = False
-                log(f"  only {free:.0f} GB free disk -> no longer keeping GEFS GRIB "
-                    "subsets (byte ranges + SHA-256 stay in the manifest)")
-        try:
-            st, nb = gefs_one_run(init, outdir, decoder, keep[0], sess())
-        except KeyboardInterrupt:
-            return init, "stopped", 0
-        except Exception as e:
-            st, nb = f"error {type(e).__name__}: {str(e)[:150]}", 0
-        return init, st, nb
-
-    with ThreadPoolExecutor(max_workers=workers) as ex:
-        futs = [ex.submit(job, d) for d in todo]
-        for f in as_completed(futs):
-            init, st, nb = f.result()
-            total_bytes += nb
-            if st == "ok":
-                n_ok += 1
-                if n_ok % 20 == 0:
-                    el = time.time() - t0
-                    rate = total_bytes / el / 1e6
-                    log(f"  GEFS {n_ok} runs done, {total_bytes / 1e9:.1f} GB, "
-                        f"{rate:.1f} MB/s, {n_ok / el * 3600:.0f} runs/h")
-            elif not st.startswith("skipped") and st != "cached":
-                log(f"  GEFS {init:%Y-%m-%d}: {st}")
-    log(f"GEFS finished: {n_ok} new runs this session, {total_bytes / 1e9:.1f} GB")
-
-
-# --------------------------------------------------------------------------
-# Packing: the small zip that goes back for the analysis
+# Packing
 # --------------------------------------------------------------------------
 ISD_KEEP_COLS = ["STATION", "DATE", "SOURCE", "REPORT_TYPE", "QUALITY_CONTROL",
                  "LATITUDE", "LONGITUDE", "ELEVATION", "NAME", "WND", "VIS", "TMP",
@@ -773,12 +420,6 @@ def pack(outdir):
                     for row in rd:
                         w.writerow([row.get(c, "") for c in cols])
                 z.writestr(f"isd_trimmed/{fn}", buf.getvalue())
-        # GEFS point values + manifests
-        root = os.path.join(outdir, "extracted", "gefs_points")
-        if os.path.isdir(root):
-            for fn in sorted(os.listdir(root)):
-                if fn.endswith(".csv"):
-                    z.write(os.path.join(root, fn), f"gefs_points/{fn}")
         # log + this script
         if LOGFILE and os.path.exists(LOGFILE):
             z.write(LOGFILE, "fetch_log.txt")
@@ -832,24 +473,6 @@ def check(outdir):
               else f"HTTP {r.status_code}", r.text.splitlines()[0][:100])
     except Exception as e:
         print("  NOAA ISD               : FAILED", e); ok = False
-    try:
-        url = GEFS_URL.format(y=2015, ymdh="2015060100", var="tmp_2m") + ".idx"
-        r = s.get(url, headers=UA, timeout=60)
-        rows = parse_idx(r.text) if r.status_code == 200 else []
-        print("  GEFS reforecast idx    :", f"OK, {len(rows)} messages, first:",
-              rows[0]["line"] if rows else f"HTTP {r.status_code}")
-        if rows:
-            x = rows[1]
-            rr = s.get(url[:-4], headers=dict(UA, Range=f"bytes={x['start']}-{x['end']}"), timeout=120)
-            dec = GribDecoder()
-            if dec.backend:
-                vals, meta = dec.points(rr.content, {"london": (c["lat"], c["lon"])})
-                print(f"  GEFS decode ({dec.backend:7s}) : OK, message {len(rr.content)/1e6:.2f} MB,",
-                      meta, vals)
-            else:
-                print("  GEFS decode            : no decoder -> pip install eccodes"); ok = False
-    except Exception as e:
-        print("  GEFS reforecast        : FAILED", e); ok = False
     print("All sources OK." if ok else "Some sources failed - see above.")
     return ok
 
@@ -860,15 +483,8 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__,
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--out", default="nwp_data", help="output folder (default nwp_data)")
-    ap.add_argument("--hours", type=float, default=4.0,
-                    help="time budget for the GEFS part in hours (default 4). "
-                         "Open-Meteo and ISD always complete.")
-    ap.add_argument("--workers", type=int, default=6, help="parallel GEFS downloads")
-    ap.add_argument("--discard-grib", action="store_true",
-                    help="do not keep GEFS GRIB subsets on disk (manifest keeps "
-                         "URL + byte range + SHA-256 for exact re-download)")
     ap.add_argument("--only", default="isd,archive,single",
-                    help="comma list of parts: isd,archive,single,gefs")
+                    help="comma list of parts: isd,archive,single")
     ap.add_argument("--check", action="store_true", help="test each source and exit")
     ap.add_argument("--pack-only", action="store_true", help="only (re)build the zip")
     ap.add_argument("--cities", nargs="+", default=list(CITIES), choices=list(CITIES),
@@ -901,19 +517,11 @@ def main():
 
     if "isd" in parts:
         run_isd(a.out, end_run)
-    gefs_thread = None
-    if "gefs" in parts:
-        gefs_thread = threading.Thread(target=run_gefs, args=(
-            a.out, a.hours, a.workers, not a.discard_grib, t_start), daemon=True)
-        gefs_thread.start()
     if "archive" in parts or "single" in parts:
         try:
             run_openmeteo(a.out, end_run, "archive" in parts, "single" in parts)
         except KeyboardInterrupt:
             pass
-    if gefs_thread:
-        while gefs_thread.is_alive():
-            gefs_thread.join(timeout=1.0)
     pack(a.out)
     log(f"Total time {(time.time() - t_start) / 3600:.2f} h")
 

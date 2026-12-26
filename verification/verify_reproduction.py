@@ -2,7 +2,7 @@
 """
 Reproduction check of this repository: do the published code, data and settings give the published numbers?
 
-    cd <this repository> && python3 verification/verify_reproduction.py
+    cd <this repository> && VERIFY_DATA=/absolute/path/to/data_with_visibility python3 verification/verify_reproduction.py
 
 Run it on the login node of a SLURM cluster. It checks the setup, submits one GPU job and returns. The same
 command continues a stopped run, repeats only forecasts that did not finish, and says where the report is.
@@ -46,8 +46,8 @@ TOL_TABLE = 1e-6         # relative difference of a number in a CSV table
 TOL_DATA = 1e-9          # absolute difference of a data value (shipped data file against the file with visibility)
 TOL_REASONS = [
     ("Forecast error (MAE) of one window, fitted models: 1 %",
-     "Seeds, settings and package versions are the same, so only floating-point rounding on other hardware (order "
-     "of parallel sums, stopping point of an optimiser) can change a forecast. 1 % is less than the median change "
+     "Seeds, settings and package versions are the same. Fitted models can still differ between machines. "
+     "1 % is less than the median change "
      "from another random seed in the published results (NeuralProphet without covariates 1.7 %, all other seeded "
      "models 6-10 %)."),
     ("Forecast error of one window, SNaive: 1e-9 (relative)",
@@ -110,7 +110,7 @@ KEY_NUMBERS = [
     ("TabPFN-TS, simulated errors vs observed", "comparisons.csv", {"comparison": "TabPFN-TS, S4 vs S3 (loss)", "scope": "all"}),
 ]
 CHECKPOINT = "tabpfn-v3.5-20260909.safetensors"
-SETTINGS = dict(PROTOCOL="paper1r", REPETITION="0", TRAIN_HOURS="2184", N_FOLDS="52", TUNE_FOLDS="91",
+SETTINGS = dict(REPETITION="0", TRAIN_HOURS="2184", N_FOLDS="52", TUNE_FOLDS="91",
                 SCALE_ON_HISTORY="1", DIRECT_ORIGIN_STRIDE="6", TRAIN_LOSS="mae", STAT_PER_HORIZON="1",
                 RESULTS_VERSION="verification_2184h_rep0", WANDB_MODE="disabled")
 
@@ -127,7 +127,7 @@ LOGS = WORK / "logs"
 STATUS = WORK / "STATUS.txt"
 STATE = WORK / "state.json"
 VENV, VENV35 = ROOT / ".venv", ROOT / ".tabpfn35_venv"
-DATA_SRC = Path(os.environ.get("VERIFY_DATA", str(Path.home() / "TabPFN-TS_for_Bike_Demand_Forecasting" / "data")))
+DATA_SRC = Path(os.environ.get("VERIFY_DATA", "")).absolute()       # required, see check_work_folder()
 JOB_NAME = "tabpfn_verify"
 SLURM = ["--partition=gpu", "--gres=gpu:h100:1", "--nodes=1", "--ntasks=1", "--cpus-per-task=16", "--mem=96G",
          "--time=08:00:00", "--signal=B:TERM@300"]
@@ -279,18 +279,18 @@ def check_versions():
     for venv, req in ((VENV, "requirements.txt"), (VENV35, "requirements-tabpfn35.txt")):
         py = venv / "bin" / "python"
         if not py.exists():
-            raise Stop("%s is missing. Is the installation still running? See install.log, then use the same command "
+            raise Stop("%s is missing. Install it (docs/USAGE.md, Setup), then use the same command "
                        "again." % venv.name)
         rc, txt = sh([py, "-c", VERSIONS_CODE, ROOT / req], env=clean_env(), cwd=str(ROOT))
         if rc != 0:
             raise Stop("%s does not start: %s" % (venv.name, txt[-300:]))
         info = json.loads(txt.splitlines()[-1])
         if info["bad"]:
-            raise Stop("%s: %d of %d packages of %s are missing or have another version. Is the installation still "
-                       "running? See install.log.\n  %s" % (venv.name, len(info["bad"]), info["want"], req,
+            raise Stop("%s: %d of %d packages of %s are missing or have another version. "
+                       "Setup: docs/USAGE.md.\n  %s" % (venv.name, len(info["bad"]), info["want"], req,
                                                             "\n  ".join(info["bad"][:8])))
         if not info["python"].startswith("3.11."):
-            raise Stop("%s has Python %s, the README asks for 3.11" % (venv.name, info["python"]))
+            raise Stop("%s has Python %s, docs/USAGE.md asks for 3.11" % (venv.name, info["python"]))
         info["created"] = time.strftime("%Y-%m-%d", time.gmtime((venv / "pyvenv.cfg").stat().st_mtime))
         out[venv.name] = info
     return out
@@ -298,6 +298,9 @@ def check_versions():
 
 def check_work_folder():
     """The working copy: outside the repository and the data folder, readable only by its owner."""
+    if not os.environ.get("VERIFY_DATA"):
+        raise Stop("VERIFY_DATA is not set. It is the folder of the data files with visibility: "
+                   "VERIFY_DATA=/absolute/path python3 verification/verify_reproduction.py")
     w = Path(os.path.realpath(str(WORK)))
     for p in (ROOT, Path(os.path.realpath(str(DATA_SRC.parent)))):
         if w == p or p in w.parents:
@@ -376,7 +379,7 @@ def compare_data():
     for name in DATA_FILES:
         src = DATA_SRC / name
         if not src.is_file():
-            raise Stop("Data file with visibility not found: %s (other folder: VERIFY_DATA=<folder>)" % src)
+            raise Stop("Data file with visibility not found: %s (folder: VERIFY_DATA)" % src)
         with open(str(src), newline="") as f:
             a = list(csv.reader(f))
         b = list(csv.reader(git("show", "HEAD:data/" + name).splitlines()))
@@ -511,8 +514,9 @@ def submit():
         shutil.rmtree(str(WORK))
         check_work_folder()
     if load_state().get("finished"):
-        print("Finished. Report: verification/verification_report.md")
-        return
+        passed = bool(load_state().get("passed"))
+        print(FINISHED[passed])
+        return passed
     for d in (UNITS, LOGS):
         d.mkdir(exist_ok=True)
     say("Checks on the login node, commit %s" % commit[:10])
@@ -866,7 +870,7 @@ def report(tests, analysis_rc, clone_bad):
           "| Repository unchanged after the run (`git status`; no visibility in it) | %s | %s |"
           % ("no changed file" if not clone_bad else "%d changed: %s" % (len(clone_bad), "; ".join(clone_bad[:5])), pf(parts[4])), "",
           "## Environment", "",
-          "- Fresh clone of the repository with two new environments from `requirements.txt` (%d packages, installed %s) and "
+          "- Git clone of the repository without changed files, with two environments from `requirements.txt` (%d packages, installed %s) and "
           "`requirements-tabpfn35.txt` (%d packages, installed %s). All installed versions equal the required ones."
           % (a["want"], a["created"], b["want"], b["created"]),
           "- Hardware: %s, %d cores used; GPU: %s." % (hw["cpu"], hw["cores"], hw["gpu"]),
@@ -1008,7 +1012,12 @@ def rebuild_tables():
     return rc
 
 
+FINISHED = {True: "FINISHED, ALL CHECKS PASSED. Report: verification/verification_report.md",
+            False: "FINISHED, NOT ALL CHECKS PASSED. See the report: verification/verification_report.md"}
+
+
 def job():
+    """The checks and the report. True if every check passed."""
     signal.signal(signal.SIGTERM, on_stop_signal)
     check_work_folder()
     say("Job started%s" % (" (rehearsal)" if REHEARSAL else ""))
@@ -1055,14 +1064,16 @@ def job():
     clone_bad = check_clone_clean()
     say("OK  git status of the repository: no changed data file" if not clone_bad else
         "PROBLEM  git status of the repository:\n  " + "\n  ".join(clone_bad))
-    ok, n_ok, n_run, n_all, t_ok, t_all = report(tests, rc, clone_bad)
+    passed, n_ok, n_run, n_all, t_ok, t_all = report(tests, rc, clone_bad)
     say("Forecasts: %d of %d within tolerance. Tables: %d of %d files equal." % (n_ok, n_all, t_ok, t_all))
     if n_run == n_all and rc == 0 and not clone_bad:
-        save_state(finished=True)
-        say("FINISHED. Report: verification/verification_report.md")
+        save_state(finished=True, passed=passed)
+        say(FINISHED[passed])
     else:
         say("INCOMPLETE%s: %d forecasts did not run%s. Use the same command again; it repeats only these. Report so far: "
             "verification/verification_report.md" % (" (changed files in the repository, see above)" if clone_bad else "", n_all - n_run, "" if rc == 0 else ", run_all.sh stopped (logs/run_all.log)"))
+        passed = False
+    return passed
 
 
 def main():
@@ -1075,7 +1086,8 @@ def main():
     if mode == "worker":
         return forecast_worker([tuple(u) for u in json.loads(sys.argv[2])])
     try:
-        {"submit": submit, "job": job}[mode]()
+        if {"submit": submit, "job": job}[mode]() is False:
+            sys.exit(1)
     except Stop as e:
         for l in ("STOPPED: " + str(e)).splitlines():
             say(l)

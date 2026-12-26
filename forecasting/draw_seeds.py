@@ -1,5 +1,5 @@
 """
-Draw the random seeds of the repeated runs of this study, once, and save them:
+Draw the random seeds of the repeated runs, once, and save them:
 repetition 0 (the main results) keeps model seed 42 and weather seed 42; every further repetition gets a model
 seed and a weather-error seed drawn at random from the operating system's random source (secrets module).
 The weather seeds are kept at least REPETITION_SEED_STEP apart (and from 42), so the seeds of the test windows
@@ -20,7 +20,7 @@ from config import REPETITION_SEED_STEP  # noqa: E402
 
 OUT = ROOT / "results" / "seeds.json"
 N_REPS = 3
-MAX_SEED = 2 ** 31 - 1 - 10_000 * 168 - 10_000      # weather seed + offsets stays a valid 32-bit seed
+MAX_SEED = 2 ** 31 - 1 - 10_000 * 168 - 10_000
 
 
 def main():

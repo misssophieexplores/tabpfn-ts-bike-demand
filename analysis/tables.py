@@ -1,9 +1,9 @@
 """
-Numbers of the results section and the detailed-results appendix ,
+Numbers of the results section and the detailed-results appendix,
 from the fold results, with the data, MASE scale (weekly seasonal naive), outage rule and bootstrap of
 load_results.py and the model families and scenarios (S1-S6) of model_variants.py.
 
-Writes to results/tables/:
+Writes to --out:
   comparisons.csv   every comparison the paper reports (RQ1-RQ3), over all 12 tasks, per horizon and per
                     city: % change of MASE (geometric mean of the task ratios), 95 % CI, win rate (all tasks
                     only); 'difference' rows: change of the first comparison minus change of the second, in

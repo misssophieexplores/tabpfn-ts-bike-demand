@@ -1,7 +1,7 @@
 """
-MASE of this study scaled by the WEEKLY seasonal naive (lag 168), the scale of the paper.
+MASE scaled by the WEEKLY seasonal naive (lag 168), the scale of the paper.
 
-The runs of this study (PROTOCOL=paper1r) store MASE scaled by the daily seasonal naive (lag 24). In every
+The runs store MASE scaled by the daily seasonal naive (lag 24). In every
 fold MASE = MAE / scale, and the scale depends only on the fold's training window (target values and
 observed mask), not on the model. So the weekly MASE of a fold is its stored MAE divided by the weekly
 scale of its training window, rebuilt here with the same data, CV split and scale window as the runs.

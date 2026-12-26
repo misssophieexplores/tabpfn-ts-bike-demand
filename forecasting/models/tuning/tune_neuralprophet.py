@@ -1,25 +1,12 @@
 """
 NeuralProphet Hyperparameter Tuning (random search)
 
-Jointly tunes: learning_rate, n_lags
+Tunes learning_rate and n_lags jointly for the horizon TUNE_HORIZON (environment variable, default 24 h). Everything
+else is set as in models/prophet_models.py.
 
-The model is set up exactly as in evaluation (models/prophet_models.py):
-  - n_forecasts = config.tune_horizon (direct multi-step forecast)
-  - covariates as future regressors (add_future_regressor)
-  - daily and weekly seasonality on, yearly off (91-day training window)
-  - epochs=None (NeuralProphet picks the number of epochs)
-  - neuralprophet.set_random_seed(42) before every model is created
+Random search on --search-folds folds, spread evenly over the tuning period (config.tune_folds).
 
-Search: random search on --search-folds folds (default 6), spread evenly over
-the last config.tune_folds folds (all folds if None), so the search covers the
-whole tuning period. There is no separate validation re-run (NeuralProphet is
-slow; the evaluation period is the out-of-sample test).
-
-Covariate set, selected by --scenario:
-    clean_only  : degradable covariates (keys of weather_degradation_mapping)
-                  + holiday + season                    -> NeuralProphetForecaster
-    weather_only: weather without holiday and season     -> NeuralProphetForecaster_WeatherOnly
-    no_weather  : no covariates                          -> NeuralProphetForecaster_NoWeather
+--scenario: clean_only (weather, holiday, season), weather_only or no_weather.
 
 Usage:
     python forecasting/models/tuning/tune_neuralprophet.py --city seoul_2024_2025
@@ -249,7 +236,7 @@ def tune_neuralprophet(
     # Only tune on pre-cutoff data — never touch the held-out test period
     cutoff_date = cv.get_cutoff_date(df)
     tune_df = df[df[config.date_col] <= cutoff_date].copy()
-    # 24 h: the main tuning; another TUNE_HORIZON: the windows of the XGBoost tuning at that horizon
+    # the windows of the XGBoost tuning at TUNE_HORIZON
     splits, tune_fold_range = stat_tuning_folds(cv, tune_df, config, cutoff_date)
 
     if len(splits) == 0:

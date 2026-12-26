@@ -1,9 +1,11 @@
 """
 Prophet Hyperparameter Tuning (random search)
 
+Tuned for the horizon TUNE_HORIZON (environment variable, default 24 h).
+
 Tunes: changepoint_prior_scale, seasonality_prior_scale, seasonality_mode
 
-Seasonality: daily and weekly on, yearly off (the 91-day training window is
+Seasonality: daily and weekly on, yearly off (the training window is
 far shorter than one year). holidays_prior_scale is not tuned: the model has
 no holidays, so it has no effect.
 
@@ -154,7 +156,7 @@ def tune_prophet(
     # Only tune on pre-cutoff data — never touch the held-out test period
     cutoff_date = cv.get_cutoff_date(df)
     tune_df = df[df[config.date_col] <= cutoff_date].copy()
-    # 24 h: the main tuning; another TUNE_HORIZON: the windows of the XGBoost tuning at that horizon
+    # the windows of the XGBoost tuning at TUNE_HORIZON
     splits, fold_range = stat_tuning_folds(cv, tune_df, config, cutoff_date)
 
     if len(splits) == 0:

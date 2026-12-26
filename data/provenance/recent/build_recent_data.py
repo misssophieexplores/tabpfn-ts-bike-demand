@@ -21,14 +21,14 @@ Steps:
 2. Missing hours: hours without data (no trip in 3 or more consecutive hours, i.e. an outage or a missing
    file; and the hour that does not exist on the clock when daylight saving starts) are filled in from the
    same hour 24 hours earlier or, if that is filled in too, 7 days earlier, and get Functioning Day = No
-   (scored nowhere, kept for training), as in the paper.
+   (scored nowhere, kept for training).
    Known issue (London, Washington): the hour that occurs twice when daylight saving ends is ONE record with
    the trips of both clock hours (about twice the normal count) and Functioning Day = Yes. The data files of
    the paper were built this way; the analysis does not score this hour in 2025
    (analysis/load_results.py, OUTAGES).
 3. Weather: Open-Meteo Historical Weather API: temperature,
    humidity, dew point, rain, snowfall, wind speed (m/s), solar radiation; precipitation_mm = rain +
-   snowfall / 0.7; snow depth (cm) at the weather station of the city (forecasting/cities.py), as before.
+   snowfall / 0.7; snow depth (cm) at the weather station of the city (forecasting/cities.py).
    Downloaded in UTC and converted to the local clock (repeated autumn hour: first kept; missing spring
    hour: interpolated). Seoul: Open-Meteo at station 108.
    Downloaded once: saved in raw/<city>/ and read from there in every later run.
@@ -39,7 +39,7 @@ Steps:
 5. Holiday (0/1): public holidays of the `holidays` package (US federal / England / South Korea), every hour
    of the day. Season (0 spring, 1 summer, 2 autumn, 3 winter): Seoul and London meteorological (1 March,
    1 June, 1 September, 1 December), Washington astronomical (21 March, 21 June, 23 September,
-   21 December), as in the original files.
+   21 December).
 """
 import argparse
 import io
@@ -206,8 +206,7 @@ def counts_seoul() -> pd.Series:
 def fill_missing(counts: pd.Series, tz: str):
     """(cnt, observed) on the hourly local-clock grid of the period. Not observed: runs of MISSING_RUN_H or
     more hours without a trip, and the hour that does not exist when daylight saving starts. Filled in from
-    24 h earlier, else 7 days earlier; if neither is observed, 48 h, then 14 days earlier (in the 2024-2025
-    data every filled-in hour comes from 24 h earlier)."""
+    24 h earlier, else 7 days earlier; if neither is observed, 48 h, then 14 days earlier."""
     grid = pd.date_range(START, END, freq="h")
     cnt = counts.reindex(grid, fill_value=0).astype(float)
     zero = cnt.eq(0)

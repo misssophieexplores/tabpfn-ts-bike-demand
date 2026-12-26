@@ -1,22 +1,15 @@
 """
 Code provenance for tuning files and results.
 
-Every tuning JSON and every results row records the git commit of the code that
-produced it, so each number in the paper can be traced to one code version.
-Tuning JSONs, aggregated results rows and the W&B config also record the
-versions of the forecasting libraries.
+Every tuning JSON and every results row records the git commit of the code that produced it; tuning JSONs,
+aggregated results rows and the W&B config also record the versions of the forecasting libraries.
 
-git_dirty = True means tracked files had uncommitted changes when the run
-started; the commit then does not fully identify the code. Untracked files
-(data, results) are ignored.
+git_dirty = True: tracked files had uncommitted changes when the run started, so the commit does not fully
+identify the code. Untracked files (data, results) are ignored.
 
-Without git (e.g. on the cluster, where the repo is copied without its .git
-folder), git_commit holds a code ID instead: "code:<16 hex>", a SHA-256 of all
-.py files and weather-error calibration files (.npz) in forecasting/ (without
-testing/, __pycache__ and hidden folders; line endings normalised). The same files always give the same ID. To find the
-commit of a result, run on a second machine after committing:
+Without git, git_commit holds a code ID instead: "code:<16 hex>", a SHA-256 of all .py and .npz files in
+forecasting/ (without testing/, __pycache__ and hidden folders; line endings normalised). Print the ID of a checkout:
     python forecasting/provenance.py
-and compare the printed code ID with the result's git_commit.
 """
 import hashlib
 import json
@@ -87,7 +80,7 @@ def get_code_version() -> dict:
         return {"git_commit": code_id(), "git_dirty": None}
     if dirty:
         print(f"WARNING: uncommitted changes in tracked files; results are tagged "
-              f"git_dirty=True (commit {commit[:10]}). Commit before paper runs.")
+              f"git_dirty=True (commit {commit[:10]}). Commit first.")
     return {"git_commit": commit, "git_dirty": dirty}
 
 
@@ -152,14 +145,11 @@ def _gpu_name():
 
 def get_hardware_info() -> dict:
     """Where a run ran, for the results rows (runtimes are comparable only on the same hardware):
-    host, CPU model, CPUs this process may use, CPUs of the SLURM job, SLURM job id, GPU (None = no GPU
-    visible to torch)."""
+    CPU model, CPUs this process may use, CPUs of the SLURM job, GPU (None = no GPU visible to torch)."""
     return {
-        "hostname": platform.node(),
         "cpu_model": _cpu_model(),
         "cpus_available": _cpus_available(),
         "slurm_cpus": os.environ.get("SLURM_CPUS_PER_TASK"),
-        "slurm_job_id": os.environ.get("SLURM_JOB_ID"),
         "gpu": _gpu_name(),
     }
 

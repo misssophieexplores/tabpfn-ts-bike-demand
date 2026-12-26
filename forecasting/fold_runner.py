@@ -4,10 +4,10 @@ forecasts. Used by run_experiments.ForecastingExperiment.run_single_experiment.
 
 Folds are independent: each fold refits the model from scratch on its own
 training window (config.history_hours), and the weather degradation of a fold is seeded by
-(horizon, fold, city) only. So a fold gives the same result whether the folds
+the weather seed of the repetition, the horizon, the fold and the city only. So a fold gives the same result whether the folds
 run one after another or in parallel. Models with parallel_folds = True
 (SARIMAX) run their folds in parallel worker processes, one math thread per
-worker (run_folds()); all other models run them one after another, as before.
+worker (run_folds_parallel()); all other models run them one after another.
 
 Only light modules are imported here, so a worker process starts quickly and
 needs little memory (no torch, TabPFN or W&B).
@@ -89,7 +89,6 @@ def run_fold(config, model, weather_proc, train_df, test_df, weather_scenario,
     forecasts DataFrame); raises on any error.
     """
     metrics_calc = MetricsCalculator()
-    # Not timed (see Runtime).
     y_train, X_train, y_test, X_test = prepare_fold_inputs(
         config, model, weather_proc, train_df, test_df,
         weather_scenario, horizon, fold_idx,
@@ -118,7 +117,7 @@ def run_fold(config, model, weather_proc, train_df, test_df, weather_scenario,
     # (Functioning Day == 'No') are excluded from scoring, in the
     # test window and in the MASE scaling of the training window.
     fday = config.functioning_day_col
-    # MASE scale: the last scale_hours hours before the origin (the paper: the whole training window)
+    # MASE scale: the last scale_hours hours before the origin
     n_scale = config.scale_hours
     test_observed = metrics_calc.observed_mask(test_df, fday)
     train_observed = np.asarray(metrics_calc.observed_mask(train_df, fday))[-n_scale:]
@@ -136,18 +135,16 @@ def run_fold(config, model, weather_proc, train_df, test_df, weather_scenario,
     metrics['model'] = model.name
     metrics['horizon'] = horizon
     metrics['weather_scenario'] = weather_scenario
-    if config.log_run_info:
-        metrics['train_window'] = 'rolling'
-        metrics['train_hours'] = len(train_df)
-        metrics['test_weather_hash'] = getattr(weather_proc, "last_test_hash", None)
-        metrics['model_seed'] = os.environ.get("MODEL_SEED") or None
-        metrics['only_horizons'] = os.environ.get("ONLY_HORIZONS") or None
+    metrics['train_window'] = 'rolling'
+    metrics['train_hours'] = len(train_df)
+    metrics['test_weather_hash'] = getattr(weather_proc, "last_test_hash", None)
+    metrics['model_seed'] = os.environ.get("MODEL_SEED") or None
+    metrics['only_horizons'] = os.environ.get("ONLY_HORIZONS") or None
     metrics['model_uses_covariates'] = model.use_covariates
     metrics['degradation_seed'] = config.degradation_seed
     metrics['degradation_model'] = config.degradation_label()
     metrics['num_weather_vars'] = len(X_train.columns) if X_train is not None else 0
 
-    # Track imputation info
     test_imputed = (test_df[fday] == 'No').sum() if fday and fday in test_df.columns else 0
     train_imputed = (train_df[fday] == 'No').sum() if fday and fday in train_df.columns else 0
     metrics['test_imputed'] = test_imputed
@@ -157,13 +154,13 @@ def run_fold(config, model, weather_proc, train_df, test_df, weather_scenario,
 
     metrics['convergence_warnings'] = n_convergence_warnings
 
-    # Runtime (seconds)
     metrics['fit_time_s'] = fit_time
     metrics['predict_time_s'] = predict_time
     metrics['runtime_s'] = fit_time + predict_time
 
     # Hourly forecasts of this fold, for forecasts_{dataset}_{version}.csv.
-    # Only written, never used for scoring. Imputed hours are kept and
+    # Not used for the metrics above; analysis/load_results.py uses them to rescore the windows with the
+    # London outage or the repeated clock hour. Imputed hours are kept and
     # flagged with the same mask the metrics use (observed=False).
     # calculate_all() has already checked len(y_pred) == n_steps.
     forecasts = pd.DataFrame({

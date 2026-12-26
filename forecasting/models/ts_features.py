@@ -14,7 +14,7 @@ import numpy as np
 import pandas as pd
 
 ITEM = "series_1"          # same item id as the TabPFN wrappers
-MAX_CONTEXT_LENGTH = 4096  # TabPFNTSPipeline default (never reached: context = 2,184 h)
+MAX_CONTEXT_LENGTH = 4096  # TabPFNTSPipeline default
 
 
 def featurize(context_df: pd.DataFrame, future_df: pd.DataFrame, calfix: bool = False):

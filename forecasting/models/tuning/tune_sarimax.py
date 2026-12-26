@@ -1,6 +1,8 @@
 """
 SARIMAX order tuning (seasonal, with weather covariates).
 
+Tuned for the horizon TUNE_HORIZON (environment variable, default 24 h).
+
 Procedure (shared with tune_arima.py, see arima_search.py):
   1. pmdarima auto_arima (stepwise, AIC, seasonal period m) with the covariates
      on the training window of each of the --search-folds candidate folds

@@ -1,11 +1,10 @@
 """
-Core comparison (this study: 2024-2025 data, evaluation year 2025, 91-day history):
+Core comparison (evaluation year 2025):
 TabPFN-TS against direct XGBoost and XGBoost-TS, with all covariates and with none, observed weather
 (clean_only) and simulated forecast weather at the measured error size (degraded).
 
 Reads results/detailed_results_master_<group>_2184h_rep<r>.csv (one row per fold; every group and repetition
-found; see GROUPS) and
-writes to --out (run_all: <output folder>/core/):
+found; see GROUPS) and writes to --out (run_all: <output folder>/core/):
   status.csv          which model / city / horizon / scenario / repetition is there (and how many folds)
   mase_tasks.csv      MASE per task (city x horizon), model, scenario: mean over repetitions, min, max
   comparisons.csv     TabPFN-TS vs each XGBoost version: % change of MASE (geometric mean of the task ratios
@@ -27,7 +26,7 @@ Run from the repository root (seconds to a few minutes):
   python analysis/load_results.py --block 1     independent weeks (check)
 Negative % change = TabPFN-TS has the lower error. Win rate = share of tasks in which TabPFN-TS has the
 lower MASE (ties count half). A CI that excludes 0 % (change) or 50 % (win rate) is significant at the 5 %
-level; the CIs are not adjusted for multiple comparisons (no p-values, no Holm correction).
+level; the CIs are not adjusted for multiple comparisons.
 """
 import argparse
 import os
@@ -59,8 +58,7 @@ XGB = {"XGBoost_Direct": {"all": "XGBoost_Direct", "none": "XGBoost_Direct_NoWea
        "XGBoost_TS": {"all": "XGBoost_TS_CalFix", "none": "XGBoost_TS_CalFix_NoWeather"}}
 CORE_MODELS = sorted({*TABPFN.values(), *TABPFN_25.values(), *TABPFN_RELEASED.values(), *(m for d in XGB.values() for m in d.values())})
 SCENARIOS = ["clean_only", "degraded"]
-# Block length of the week bootstrap: the weekly MASE differences have a lag-1 correlation of
-# 0.06-0.31 (lag1_check.csv), so blocks of 4 consecutive weeks (about one month) are drawn.
+# Block length (weeks) of the bootstrap: blocks keep the correlation between neighbouring weeks (lag1_check.csv).
 BLOCK_WEEKS = 4
 SC_LABEL = {"clean_only": "observed weather", "degraded": "forecast weather (errors x1)"}
 

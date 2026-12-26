@@ -2,15 +2,13 @@
 # Build the environment of TabPFN-TS with TabPFN-3.5 (.tabpfn35_venv), from the repository root, on a machine
 # with internet access:
 #
-#   TORCH_BACKEND=cu128 bash slurm/setup_tabpfn3_env.sh    # NVIDIA GPU, CUDA 12.8 (as in the paper)
+#   TORCH_BACKEND=cu128 bash slurm/setup_tabpfn3_env.sh    # NVIDIA GPU, CUDA 12.8
 #   bash slurm/setup_tabpfn3_env.sh                        # CPU-only torch (slow)
 #
-# Steps: uv -> .tabpfn35_venv (Python 3.11) -> the versions of requirements-tabpfn35.txt (torch 2.9.1,
-# tabpfn 10.0.0, tabpfn-time-series 1.4.0, numpy, pandas, gluonts) -> resolved versions written to
-# requirements-tabpfn35-resolved.txt -> one real forecast with and without covariates. The TabPFN-3.5
-# checkpoint (tabpfn-v3.5-20260909.safetensors, the default of tabpfn 10.0.0) is downloaded by tabpfn on the
-# first forecast: accept the licence of Prior Labs at https://ux.priorlabs.ai and set HF_TOKEN (Hugging Face)
-# and TABPFN_TOKEN (API key from that site) first. It does not touch .venv and changes nothing in results/.
+# Steps: uv -> .tabpfn35_venv (Python 3.11) -> the versions of requirements-tabpfn35.txt -> resolved versions written to
+# requirements-tabpfn35-resolved.txt -> one real forecast with and without covariates, which downloads the weights:
+# accept the licence of Prior Labs at https://ux.priorlabs.ai and set HF_TOKEN (Hugging Face) and TABPFN_TOKEN
+# (API key from that site) first. It does not touch .venv and changes nothing in results/.
 set -eo pipefail
 cd "$(dirname "$0")/.."   # repo root
 

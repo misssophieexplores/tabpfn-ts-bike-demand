@@ -6,18 +6,20 @@ per-city calibration files used by weather/nwp_error_model.py.
 Input : the unzipped nwp_extracts folder (from fetch_nwp_data.py)
 Output: weather/nwp/calibration/<city>.npz  (+ <city>_summary.json, readable)
 
-    python weather/nwp/build_nwp_calibration.py --data <nwp_extracts> \
-        --out weather/nwp/calibration
+    python forecasting/weather/nwp/build_nwp_calibration.py --data <nwp_extracts> \
+        --cities seoul_2024_2025 london_2024_2025 washington_2024_2025 --out <new folder>
 
-Forecasts: ECMWF IFS HRES 9 km (Open-Meteo Single Runs API), 00/12 UTC runs,
+Not needed to reproduce the paper: its files are in weather/nwp/calibration/. A calibration from newer
+downloads covers more runs and is not that of the paper.
+
+Forecasts: ECMWF IFS HRES (Open-Meteo Single Runs API), 00/12 UTC runs,
 hourly values as served, lead 0..192 h.
 
-All statistics are estimated from all runs of the calibration period, for the
-2024-2025 data including runs issued after a test window. The restriction to
-runs valid by the forecast origin (temperature, humidity, wind speed) is
-applied later, per test window (nwp_error_model.py, past_runs_only).
+Stored are the errors of every run (temperature, humidity, wind speed) and statistics over all runs (solar radiation,
+precipitation, visibility). For the first group, nwp_error_model.py selects, per test window, runs valid by the issue
+time (past_runs_only); the statistics are not restricted (docs/USAGE.md, "Simulated weather forecasts").
 
-Runs: Seoul 14 Mar 2024 - 13 Nov 2026, London and Washington 14 Mar 2024 -
+Runs of the paper: Seoul 14 Mar 2024 - 13 Nov 2026, London and Washington 14 Mar 2024 -
 16 Sep 2026.
 
 What is stored per city
@@ -29,8 +31,7 @@ What is stored per city
    persistence and the links between the three variables are those of the
    real forecasts. Gaps of up to 3 h in the reference are interpolated along
    the lead time; longer gaps stay NaN (such runs are not drawn).
-   Reference ("truth") = the source of the weather covariates: ERA5 /
-   ERA5-Land (Open-Meteo archive era5_seamless).
+   Reference: ERA5 / ERA5-Land (Open-Meteo archive era5_seamless).
 2. Solar radiation (reference ERA5): per lead, the heteroscedastic error model
    error = obs * (b + s * z): b and s by weighted least squares over daylight
    hours, z standard normal with lag-1 correlation phi (AR(1)).
@@ -42,7 +43,7 @@ What is stored per city
    bins centred on the 15th of each month). Seasonal windows start at +/-
    PRECIP_SEASON_DAYS and widen in 15-day steps; the two intensity classes
    widen independently until every pooled lead has >= PRECIP_MIN_EVENTS wet
-   observations. FAR and hit amount error keep the existing overall windows.
+   observations. FAR and hit amount error: one window for both classes.
    Year-round only: amounts of false alarms (lognormal, all leads);
    persistence of misses and of false alarms from one hour to the next
    (tetrachoric correlation of consecutive hours) and of the hit log ratio.

@@ -37,8 +37,6 @@ class BaseForecaster(ABC):
 
     def __init__(self, name: str, use_covariates: bool = False, use_time_features: bool = False):
         """
-        Initialize the forecaster.
-        
         Parameters:
         -----------
         name : str
@@ -47,9 +45,7 @@ class BaseForecaster(ABC):
             Whether this model uses exogenous covariates
         use_time_features : bool
             Whether calendar time features (hour, dayofweek, etc.) should be
-            appended to X by the pipeline. Only True for XGBoost — TabPFN
-            generates its own internally, SARIMAX handles seasonality via its
-            seasonal order.
+            appended to X (features.py).
         """
         self.name = name
         self.use_covariates = use_covariates
@@ -60,7 +56,7 @@ class BaseForecaster(ABC):
     def fit(self, y_train: np.ndarray, X_train: Optional[pd.DataFrame] = None) -> None:
         """
         Fit the forecasting model.
-        
+
         Parameters:
         -----------
         y_train : np.ndarray
@@ -74,14 +70,14 @@ class BaseForecaster(ABC):
     def predict(self, horizon: int, X_future: Optional[pd.DataFrame] = None) -> np.ndarray:
         """
         Generate forecasts for future time steps.
-        
+
         Parameters:
         -----------
         horizon : int
             Number of steps ahead to forecast
         X_future : pd.DataFrame, optional
             Future covariates (if model uses them)
-            
+
         Returns:
         --------
         np.ndarray

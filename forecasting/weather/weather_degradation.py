@@ -9,10 +9,10 @@ import numpy as np
 def prepare_degradation_parameters(training_data, column_mapping=None):
     """
     Extract data-dependent parameters needed for degradation.
-    
+
     This function computes statistics from training data that are required
     for physically consistent degradation (e.g., maximum solar radiation).
-    
+
     Parameters
     ----------
     training_data : pd.DataFrame
@@ -20,7 +20,7 @@ def prepare_degradation_parameters(training_data, column_mapping=None):
     column_mapping : dict, optional
         Maps actual column names to variable types.
         If None, assumes column is named 'solar_radiation'
-    
+
     Returns
     -------
     dict
@@ -47,7 +47,7 @@ def prepare_degradation_parameters(training_data, column_mapping=None):
           for cities without a visibility cap (London).
         - 'persist': {column: value of the last training hour} for the
           snow-depth columns (type 'snow_depth'): the persistence forecast
-          of snow depth, see persistence_forecast().
+          of snow depth.
 
     Examples
     --------
@@ -55,12 +55,11 @@ def prepare_degradation_parameters(training_data, column_mapping=None):
     >>> # With column mapping
     >>> mapping = {'Solar Radiation': 'solar_radiation'}
     >>> params = prepare_degradation_parameters(train_df, mapping)
-    >>> 
+    >>>
     >>> # Without mapping (assumes 'solar_radiation' column exists)
     >>> params = prepare_degradation_parameters(train_df)
     """
     
-    # Find solar radiation column name
     solar_col = None
     if column_mapping:
         for col_name, var_type in column_mapping.items():
@@ -68,7 +67,6 @@ def prepare_degradation_parameters(training_data, column_mapping=None):
                 solar_col = col_name
                 break
     
-    # Fallback to default name if no mapping provided
     if solar_col is None:
         solar_col = 'solar_radiation'
     
@@ -102,8 +100,7 @@ def prepare_degradation_parameters(training_data, column_mapping=None):
     if vis_cols:
         params['visibility_max'] = float(training_data[vis_cols].max().max())
 
-    # Snow depth: value at the issue time (last training hour), held for the
-    # whole test window (persistence_forecast())
+    # Snow depth: value at the issue time (last training hour), held for the whole test window.
     depth_cols = [
         c for c, t in (column_mapping or {}).items()
         if t == 'snow_depth' and c in training_data.columns
@@ -112,19 +109,3 @@ def prepare_degradation_parameters(training_data, column_mapping=None):
         params['persist'] = {c: float(training_data[c].iloc[-1]) for c in depth_cols}
 
     return params
-
-
-def persistence_forecast(col, degradation_params, n):
-    """
-    Snow-depth forecast: the value observed at the issue time (the last hour
-    of the training fold, degradation_params['persist'][col]) for all n test
-    rows. No forecast errors of snow depth were measured; persistence is the
-    forecast an operator has without a snow model.
-    """
-    persist = degradation_params.get('persist', {})
-    if col not in persist:
-        raise ValueError(
-            f"degradation_params has no persistence value for '{col}': compute it "
-            f"with prepare_degradation_parameters(training_data, column_mapping)"
-        )
-    return np.full(n, persist[col], dtype=float)

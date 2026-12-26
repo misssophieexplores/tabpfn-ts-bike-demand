@@ -7,8 +7,8 @@ Procedure
    tests; intercept chosen by pmdarima) on the training window of each of the
    --search-folds candidate folds (default 6, spread evenly over the tune
    folds). Each distinct (order, seasonal_order, with_intercept) is a candidate.
-2. Selection: every candidate is fitted on ALL tune folds (the same 90 folds
-   as XGBoost and Prophet) with the model used in the experiments
+2. Selection: every candidate is fitted on ALL tune folds (the same
+   folds as XGBoost and Prophet) with the model used in the experiments
    (ARIMAForecaster / SARIMAXForecaster, statsmodels, trend from
    with_intercept via trend_from_intercept), with exactly the experiment
    inputs (fold_runner.prepare_fold_inputs), and scored on the next
@@ -123,7 +123,7 @@ def search_orders(
     # Only tune on pre-cutoff data — never touch the held-out test period
     cutoff_date = cv.get_cutoff_date(df)
     tune_df = df[df[config.date_col] <= cutoff_date].copy()
-    # 24 h: the main tuning; another TUNE_HORIZON: the windows of the XGBoost tuning at that horizon
+    # the windows of the XGBoost tuning at TUNE_HORIZON
     splits, tune_idx = stat_tuning_folds(cv, tune_df, config, cutoff_date)
     search_idx = cv.spread_fold_indices(tune_idx, search_folds)
     if not search_idx:

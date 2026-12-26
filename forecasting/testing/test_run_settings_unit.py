@@ -1,14 +1,14 @@
 """
-Unit tests of the run protocol of the paper (PROTOCOL=paper1r):
+Unit tests of the run settings:
 - weather-only variants: inputs = the weather columns without holiday and season, the SAME (degraded)
   weather as the full variant, never skipped in the degraded scenarios
 - tuning at each horizon: the folds lie in the same tuning period, end before the evaluation
   period; 24 h = the folds of the 24-h tuning; 6 h one window per day with rotating start hour
 - repetitions: degradation seeds differ between repetitions and never collide across cities,
-  horizons and folds; PROTOCOL=paper1r settings and checks
+  horizons and folds; a run needs a model seed and one set of results files per repetition
 - params lookup per horizon (file names, checks), model seeds, merged checkpoints of parallel processes
 
-Run: pytest forecasting/testing/test_revision_unit.py
+Run: pytest forecasting/testing/test_run_settings_unit.py
 """
 import json
 import sys
@@ -154,7 +154,7 @@ def test_tuning_folds_6h_rotate_the_start_hour():
     assert all(hours.count(x) >= 22 for x in (0, 6, 12, 18))                  # evenly rotated
 
 
-# ----------------------------------------------------------------------------- repetitions, protocol
+# ----------------------------------------------------------------------------- repetitions
 def test_repetition_seeds_never_collide(monkeypatch):
     seeds = set()
     for rep in range(config_module.MAX_REPETITION + 1):
@@ -167,7 +167,6 @@ def test_repetition_seeds_never_collide(monkeypatch):
 
 
 def test_repetition_changes_only_the_degradation_seed(monkeypatch):
-    monkeypatch.delenv("PROTOCOL", raising=False)
     monkeypatch.setenv("REPETITION", "2")
     c = config_module.ForecastConfig()
     assert c.degradation_seed == 42 + 2 * config_module.REPETITION_SEED_STEP
@@ -176,25 +175,23 @@ def test_repetition_changes_only_the_degradation_seed(monkeypatch):
         config_module.ForecastConfig()
 
 
-def test_protocol_paper1r(monkeypatch):
-    monkeypatch.setenv("PROTOCOL", "paper1r")
+def test_run_needs_seed_and_own_results_files(monkeypatch, tmp_path):
+    rx = _rx()
     monkeypatch.setenv("REPETITION", "1")
-    monkeypatch.setenv("RESULTS_VERSION", "r1_rep1")
+    monkeypatch.setenv("RESULTS_VERSION", "run_rep1")
     monkeypatch.delenv("MODEL_SEED", raising=False)
-    with pytest.raises(ValueError, match="MODEL_SEED"):
-        config_module.ForecastConfig()
-    monkeypatch.setenv("MODEL_SEED", "43")
     c = config_module.ForecastConfig()
     assert (c.mase_seasonal_period, c.baseline_model) == (24, "Seasonal_Naive")
     assert list(c.degradation_scales.values()) == [1.0, 1.5, 2.0]
-    assert c.log_run_info
-    monkeypatch.setenv("RESULTS_VERSION", "r1_rep0")
+    with pytest.raises(ValueError, match="MODEL_SEED"):
+        rx.ForecastingExperiment(c, output_dir=str(tmp_path))
+    monkeypatch.setenv("MODEL_SEED", "43")
+    monkeypatch.setenv("RESULTS_VERSION", "run_rep0")
     with pytest.raises(ValueError, match="rep1"):
-        config_module.ForecastConfig()
+        rx.ForecastingExperiment(config_module.ForecastConfig(), output_dir=str(tmp_path))
 
 
 def test_degraded_weather_differs_between_repetitions(monkeypatch):
-    monkeypatch.delenv("PROTOCOL", raising=False)
     df = synthetic_df()
     out = []
     for rep in (0, 1):
@@ -289,9 +286,8 @@ def test_model_sets():
 
 
 def test_fixed_longer_history(monkeypatch):
-    monkeypatch.delenv("PROTOCOL", raising=False)
     monkeypatch.setenv("TRAIN_HOURS", "2880")
-    monkeypatch.setenv("RESULTS_VERSION", "r1_2880h_rep0")
+    monkeypatch.setenv("RESULTS_VERSION", "run_2880h_rep0")
     config = get_config()
     assert config.history_hours == 2880 and config.window_tag() == "2880"
     df = synthetic_df(n=24 * 400)
@@ -302,7 +298,7 @@ def test_fixed_longer_history(monkeypatch):
     s30 = TimeSeriesCV(c30).split(df, 24, partial_last_fold=True)
     assert [te.index.tolist() for _, te in s30] == [te.index.tolist() for _, te in splits]   # same windows
     monkeypatch.setenv("TRAIN_HOURS", "2880")
-    monkeypatch.setenv("RESULTS_VERSION", "r1_rep0")
+    monkeypatch.setenv("RESULTS_VERSION", "run_rep0")
     with pytest.raises(ValueError, match="2880h"):
         get_config()
 

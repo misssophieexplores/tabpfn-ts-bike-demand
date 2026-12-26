@@ -8,19 +8,14 @@ Covariates are passed as extra columns; context length and features are handled 
   TabPFNPipelineForecaster_CalFix_NoWeather     -> "TabPFN_CalFix_NoWeather"
   TabPFNPipelineForecaster_CalFix_WeatherOnly   -> "TabPFN_CalFix_WeatherOnly"
 
-The TabPFN model is pinned to TabPFN v2.5 (TABPFN_MODEL_CONFIG). Without the
-pin, the checkpoint depends on the installed tabpfn-time-series version
-(e.g. 1.0.10: TabPFN v2; 1.1.0 and 1.2.0: TabPFN v3; 1.3.0: TabPFN v3.5).
-
-needs_datetime = True: run_experiments.py attaches a real DatetimeIndex to X_train/X_test
-from the dataset's date column.
+The checkpoint is pinned to TabPFN v2.5 (TABPFN_MODEL_CONFIG); without the pin it depends on the version of
+tabpfn-time-series.
 """
 
 import os
 os.environ['TABPFN_ALLOW_CPU_LARGE_DATASET'] = '1'
 
 import torch
-# torch.set_num_threads(1)
 
 from tqdm import tqdm
 from functools import partialmethod
@@ -57,10 +52,8 @@ def free_gpu_memory():
 
 class TabPFNPipelineForecaster(BaseForecaster):
     """
-    TabPFN-TS forecaster using the new TabPFNTSPipeline API, WITH weather covariates.
-
-    Covariates are included as extra columns in context_df and future_df.
-    Context length is handled internally by the pipeline.
+    TabPFN-TS forecaster using the TabPFNTSPipeline API, WITH weather covariates.
+    X_train and X_future need a DatetimeIndex.
     """
 
     needs_datetime = True
@@ -84,7 +77,7 @@ class TabPFNPipelineForecaster(BaseForecaster):
         y_train : np.ndarray
             Training target values.
         X_train : pd.DataFrame
-            Must have a DatetimeIndex (set by run_experiments.py).
+            Must have a DatetimeIndex.
             Weather covariates are included as extra columns.
         """
         if hasattr(torch.backends, 'mps'):
@@ -93,7 +86,7 @@ class TabPFNPipelineForecaster(BaseForecaster):
         if X_train is None or not isinstance(X_train.index, pd.DatetimeIndex):
             raise ValueError(
                 "TabPFNPipelineForecaster requires X_train with a DatetimeIndex. "
-                "Ensure needs_datetime=True is handled in run_experiments.py."
+                "Ensure needs_datetime=True is handled in fold_runner.py."
             )
 
         context_df = pd.DataFrame({
@@ -157,10 +150,9 @@ class TabPFNPipelineForecaster(BaseForecaster):
 
 class TabPFNPipelineForecaster_NoWeather(BaseForecaster):
     """
-    TabPFN-TS forecaster using the new TabPFNTSPipeline API, WITHOUT weather covariates.
+    TabPFN-TS forecaster using the TabPFNTSPipeline API, WITHOUT weather covariates.
 
-    Univariate only — X_train columns are ignored, but DatetimeIndex is still used
-    for timestamps.
+    X_train columns are ignored; its DatetimeIndex gives the timestamps.
     """
 
     needs_datetime = True
@@ -187,7 +179,7 @@ class TabPFNPipelineForecaster_NoWeather(BaseForecaster):
         if X_train is None or not isinstance(X_train.index, pd.DatetimeIndex):
             raise ValueError(
                 "TabPFNPipelineForecaster_NoWeather requires X_train with a DatetimeIndex. "
-                "Ensure needs_datetime=True is handled in run_experiments.py."
+                "Ensure needs_datetime=True is handled in fold_runner.py."
             )
 
         self.context_df = pd.DataFrame({
@@ -245,7 +237,7 @@ class TabPFNPipelineForecaster_NoWeather(BaseForecaster):
 # ---------------------------------------------------------------------------
 # Corrected calendar features (models/calendar_fix.py): same model, pipeline and
 # inputs; only the calendar sin/cos use 2*pi*index/period instead of the library's
-# period - 1. New names, so the results of the models above stay as they are.
+# period - 1.
 # ---------------------------------------------------------------------------
 class TabPFNPipelineForecaster_CalFix(TabPFNPipelineForecaster):
     """TabPFN-TS with weather covariates, corrected calendar features ("TabPFN_CalFix")."""

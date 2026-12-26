@@ -1,0 +1,6 @@
+# analysis/run_all.sh only: tables and figures from the saved results (versions of requirements.txt)
+matplotlib==3.10.8
+numpy==1.26.4
+pandas==2.3.3
+requests==2.32.5
+scipy==1.16.3

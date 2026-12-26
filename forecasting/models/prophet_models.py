@@ -1,16 +1,7 @@
 """
-Prophet and NeuralProphet forecasting models.
+Prophet and NeuralProphet, each with all covariates, with the weather only and without covariates.
 
-Both set needs_datetime = True so run_experiments.py attaches a real
-DatetimeIndex to X_train/X_test from the dataset's date column.
-This ensures Prophet's seasonality decomposition uses correct calendar positions.
-
-  ProphetForecaster                 — univariate, no covariates
-  NeuralProphetForecaster           — with weather covariates (future regressors)
-  NeuralProphetForecaster_NoWeather — univariate variant
-
-Yearly seasonality is off by default: the training window (2,184 hours,
-91 days) is far shorter than one year. Daily and weekly seasonality stay on.
+Daily and weekly seasonality on; yearly off, because the training window is far shorter than one year.
 """
 
 import contextlib
@@ -110,10 +101,7 @@ def _np_predict(model, future_df):
 # ---------------------------------------------------------------------------
 class ProphetForecaster(BaseForecaster):
     """
-    Univariate Prophet forecaster (no covariates).
-
-    Real timestamps are required for correct daily/weekly/yearly seasonality.
-    Provided via X_train.index (DatetimeIndex) set by run_experiments.py.
+    Univariate Prophet forecaster (no covariates). X_train needs a DatetimeIndex.
     """
 
     needs_datetime = True
@@ -146,7 +134,7 @@ class ProphetForecaster(BaseForecaster):
         if X_train is None or not isinstance(X_train.index, pd.DatetimeIndex):
             raise ValueError(
                 "ProphetForecaster requires X_train with a DatetimeIndex. "
-                "Ensure needs_datetime=True is handled in run_experiments.py."
+                "Ensure needs_datetime=True is handled in fold_runner.py."
             )
 
         self._last_timestamp = X_train.index[-1]
@@ -231,11 +219,9 @@ class NeuralProphetForecaster(BaseForecaster):
         if X_train is None or not isinstance(X_train.index, pd.DatetimeIndex):
             raise ValueError(
                 "NeuralProphetForecaster requires X_train with a DatetimeIndex. "
-                "Ensure needs_datetime=True is handled in run_experiments.py."
+                "Ensure needs_datetime=True is handled in fold_runner.py."
             )
 
-        # Store training data only; the model is created and fitted in
-        # predict(), where the horizon (= n_forecasts) is known.
         train_df = pd.DataFrame({"ds": X_train.index, "y": y_train})
 
         self._covariate_cols = list(X_train.columns)
@@ -348,11 +334,7 @@ class NeuralProphetForecaster(BaseForecaster):
 # ---------------------------------------------------------------------------
 class NeuralProphetForecaster_NoWeather(BaseForecaster):
     """
-    NeuralProphet forecaster, univariate (no covariates).
-
-    The model is built with n_forecasts=horizon, and the horizon is only known
-    in predict(). fit() therefore stores the training data; predict(horizon)
-    creates and fits the NeuralProphet model.
+    NeuralProphet forecaster, univariate (no covariates). Fitted in predict(), as NeuralProphetForecaster.
     """
 
     needs_datetime = True
@@ -382,11 +364,9 @@ class NeuralProphetForecaster_NoWeather(BaseForecaster):
         if X_train is None or not isinstance(X_train.index, pd.DatetimeIndex):
             raise ValueError(
                 "NeuralProphetForecaster_NoWeather requires X_train with a DatetimeIndex. "
-                "Ensure needs_datetime=True is handled in run_experiments.py."
+                "Ensure needs_datetime=True is handled in fold_runner.py."
             )
 
-        # Store training data only; the model is created and fitted in
-        # predict(), where the horizon (= n_forecasts) is known.
         self._last_train_df = pd.DataFrame({"ds": X_train.index, "y": y_train})
         self.model = None
         self._is_fitted = True
@@ -458,9 +438,7 @@ class NeuralProphetForecaster_NoWeather(BaseForecaster):
 
 
 # ---------------------------------------------------------------------------
-# Covariate variants of Prophet and NeuralProphet (every model with every
-# covariate set). Prophet: covariates as extra regressors (add_regressor), known for the
-# forecast period as for SARIMAX and NeuralProphet.
+# Covariate variants of Prophet and NeuralProphet
 # ---------------------------------------------------------------------------
 class ProphetForecaster_Covariates(ProphetForecaster):
     """Prophet with all covariates (weather + holiday + season) as extra regressors.

@@ -14,9 +14,8 @@ from typing import Dict, List, Optional
 
 # Repetitions of the simulated forecast errors (config.repetition): seed offset per repetition.
 # The degradation seed of a fold is base + 10,000 x horizon + fold (< 1.7 million) + the city term
-# (multiples of 10 million; London 1,810,000,000 and Washington 1,820,000,000 are only 10 million
-# apart). Offsets up to 4 x 2 million + 1.7 million stay below 10 million, so no two (city,
-# repetition, horizon, fold) share a seed.
+# (weather_processor.city_seed_term, a multiple of 10 million). Offsets up to 4 x 2 million + 1.7 million stay
+# below 10 million, so no two (city, repetition, horizon, fold) share a seed.
 REPETITION_SEED_STEP = 2_000_000
 MAX_REPETITION = 4
 
@@ -46,8 +45,7 @@ class ForecastConfig:
     # Variable types in weather_degradation_mapping: temperature, humidity,
     # wind_speed, solar_radiation, visibility, precipitation (total
     # precipitation incl. melted snow, mm; one column per city) and snow_depth
-    # (snow on the ground, cm; persistence forecast). There is
-    # no rain/snow split and no rain_col / snow_col.
+    # (snow on the ground, cm; persistence forecast).
     # Local time zone of the date column (IANA name); the measured NWP error
     # model converts the test hours to UTC to find the ECMWF run in use
     timezone: Optional[str] = None
@@ -68,12 +66,10 @@ class ForecastConfig:
     horizons: List[int] = field(default_factory=lambda: [6, 24, 48, 168])
     # Period of the daily Seasonal_Naive model (lag 24)
     seasonal_period: int = 24
-    # MASE scaling and baseline of win rate / skill score: the weekly seasonal
-    # naive (lag 168). MASE = MAE / mean |y_t - y_(t-168)| over the fold's training
-    # window (observed pairs only); comparisons are against Seasonal_Naive_Weekly.
-    # PROTOCOL=paper1r stores the MASE with lag 24 (rescaled to 168 by the analysis).
-    mase_seasonal_period: int = 168
-    baseline_model: str = "Seasonal_Naive_Weekly"
+    # Season of the MASE scale (hours) and baseline of the diagnostic summary. The analysis of the paper rescales MASE
+    # to lag 168 (analysis/weekly_scale.py).
+    mase_seasonal_period: int = 24
+    baseline_model: str = "Seasonal_Naive"
     # N_FOLDS: folds at the longest horizon (168 h): 52 = 364 days (the paper: evaluation year 2025)
     n_folds: int = int(os.environ.get("N_FOLDS", "52"))
     n_train_samples: int = 720   # minimum training length (30 days); the history of a forecast is train_hours
@@ -83,65 +79,27 @@ class ForecastConfig:
     # SCALE_ON_HISTORY=1 (the paper): the MASE scale and the statistics of the simulated weather errors use the
     # whole training window (history_hours); 0: only its last n_train_samples hours
     scale_on_history: bool = field(default_factory=lambda: os.environ.get("SCALE_ON_HISTORY", "1") == "1")
-    # Run only these horizons (e.g. ONLY_HORIZONS=24 for a pilot). The evaluation period and the
+    # Run only these horizons (e.g. ONLY_HORIZONS=24). The evaluation period and the
     # windows stay those of all horizons.
     only_horizons: List[int] = field(default_factory=lambda: [
         int(h) for h in os.environ.get("ONLY_HORIZONS", "").split(",") if h.strip()])
 
     # --- Weather degradation (shared) ---
     degradation_seed: int = 42
-    # Error model of the degraded scenarios: per-city errors measured from real ECMWF IFS HRES forecasts
-    # (weather/nwp_error_model.py). Default = an operator with an up-to-date, locally corrected weather forecast:
-    #   nwp_fresh_forecast=True: the weather forecast starts when the demand
-    #       forecast is made, so test hour i gets the error of an (i+1)-hour
-    #       forecast in every city. False: the newest ECMWF run available at
-    #       that time is used (start hours nwp_run_hours_utc, available
-    #       nwp_availability_delay_h hours later), i.e. a 6-17 h old forecast.
-    #   nwp_remove_bias=True: the average error (lean) of the forecasts is
-    #       removed, e.g. London's forecast being on average 0.47 C too warm (24 h).
-    # The replayed run comes from the same time of year (+/- nwp_season_window_days).
-    #   nwp_seasonal_rain=True: rain miss rate, false-alarm ratio and amount
-    #       error of the time of year (monthly bins); False: year-round values.
+    # Settings of the measured error model (explained in weather/nwp_error_model.py)
     nwp_fresh_forecast: bool = True
     nwp_remove_bias: bool = True
     nwp_seasonal_rain: bool = True
-    #   nwp_rain_intensity_dependent=True: precipitation miss probability
-    #       uses two calibrated observed-intensity classes (<1 and >=1 mm/h).
-    #       False: one miss-rate curve for all intensities.
     nwp_rain_intensity_dependent: bool = True
-    #   nwp_rain_frequency_unbiased=True: the forecast is wet as often as
-    #       observed (false alarms = misses), i.e. the rain-frequency bias of
-    #       the raw forecast is removed like the temperature/humidity/wind
-    #       bias. False: measured false-alarm ratio.
     nwp_rain_frequency_unbiased: bool = True
-    #   nwp_rain_amount_unbiased=True (with nwp_rain_frequency_unbiased):
-    #       false-alarm amounts are sized so that false alarms add as much
-    #       precipitation as misses remove, in expectation (training fold's
-    #       light/strong amounts). False: measured false-alarm amounts.
     nwp_rain_amount_unbiased: bool = True
-    #   nwp_mean_preserving_caps=True: with nwp_remove_bias, every degraded
-    #       covariate keeps the clean value on average after its caps and
-    #       bounds: visibility (hours below the cap; cap or training maximum),
-    #       rain-hit amounts (max(training maximum, 2 x observed)), humidity
-    #       (0-100), wind (>= 0) and solar radiation (0 to the training cap).
-    #       Hours at a bound are not changed. False: mean-preserving before
-    #       the cut, so the cuts shift the averages.
     nwp_mean_preserving_caps: bool = True
-    # True: replay only ECMWF runs whose last required lead time was valid by the issue time (set
-    # in config_recent.py: the 2024-2025 data lie inside the calibration period of the runs, from Mar 2024). Applies to
-    # temperature, humidity and wind speed; the solar, precipitation and visibility statistics always come
-    # from all runs of the calibration period.
-    nwp_past_runs_only: bool = False
+    nwp_past_runs_only: bool = False   # config_recent.py sets True
     nwp_run_hours_utc: List[int] = field(default_factory=lambda: [0, 12])
     nwp_availability_delay_h: int = 6
     nwp_season_window_days: int = 30
-    # Degraded scenarios -> factor applied to the calibrated error magnitudes.
-    # 'degraded' is the calibrated error model. The scenarios
-    # degraded_x150 / degraded_x200 use 1.5 x / 2 x the calibrated error
-    # magnitudes. All degraded scenarios of a
-    # (horizon, fold) use the same random numbers, so they differ in error
-    # magnitude only; rain detection (misses, false alarms) is not scaled
-    # (weather/weather_processor.py).
+    # Degraded scenarios -> factor on the size of the measured errors. They use the same random numbers;
+    # rain detection (misses, false alarms) is not scaled.
     degradation_scales: Dict[str, float] = field(default_factory=lambda: {
         "degraded": 1.0,
         "degraded_x150": 1.5,
@@ -167,18 +125,14 @@ class ForecastConfig:
 
     # Tuning parameters:
     tune_folds: Optional[int] = int(os.environ.get("TUNE_FOLDS", "91"))   # tuning period in days (the paper: 91)
-    # TUNE_HORIZON: tuning of ARIMA, SARIMAX, Prophet and NeuralProphet at another horizon (sensitivity check
-    # of the 24-h tuning); the files get the tag _h<H>. 24 = the main tuning (files without tag).
+    # TUNE_HORIZON: horizon (h) of a tuning run of ARIMA, SARIMAX, Prophet or NeuralProphet; the paper tunes at
+    # 6, 24, 48 and 168. The files get the tag _h<H>, those of 24 h have no tag.
     tune_horizon: int = field(default_factory=lambda: int(os.environ.get("TUNE_HORIZON", "24")))
     # STAT_PER_HORIZON=1: ARIMA, SARIMAX, Prophet and NeuralProphet use the settings tuned at each horizon
     # (files _h<H>; at 24 h the main file), instead of the 24-h settings for every horizon
     stat_per_horizon: bool = field(default_factory=lambda: os.environ.get("STAT_PER_HORIZON", "0") == "1")
 
-    # --- Protocol of the paper (PROTOCOL=paper1r) ---
-    # PROTOCOL=paper1r: the metric settings of the paper (MASE scaled by the daily seasonal naive,
-    # lag 24; baseline Seasonal_Naive) and the run-information columns (seeds, hardware).
-    # main.py sets it; empty (tuning) = the settings above.
-    protocol: str = field(default_factory=lambda: os.environ.get("PROTOCOL", ""))
+    # --- Repetitions and scenarios ---
     # Repetition r (REPETITION=r, 0..MAX_REPETITION): the simulated forecast errors are drawn with
     # the weather seed of the repetition (WEATHER_SEED), and the models with seed MODEL_SEED (both from
     # results/seeds.json, set by the run scripts). Repetition 0 = seed 42.
@@ -189,20 +143,9 @@ class ForecastConfig:
         s.strip() for s in os.environ.get("ONLY_SCENARIOS", "").split(",") if s.strip()])
 
     def __post_init__(self):
-        if self.protocol not in ("", "paper1r"):
-            raise ValueError(f"PROTOCOL must be '' or 'paper1r', not {self.protocol!r}")
         if not 0 <= self.repetition <= MAX_REPETITION:
             raise ValueError(f"REPETITION must be 0..{MAX_REPETITION} (the seed ranges of the cities would "
                              f"overlap beyond), not {self.repetition}")
-        if self.protocol == "paper1r":
-            self.mase_seasonal_period = 24
-            self.baseline_model = "Seasonal_Naive"
-            if not os.environ.get("MODEL_SEED"):
-                raise ValueError("PROTOCOL=paper1r needs MODEL_SEED, "
-                                 "so that XGBoost, TabPFN and NeuralProphet are seeded explicitly")
-            if f"rep{self.repetition}" not in self.results_version:
-                raise ValueError(f"PROTOCOL=paper1r: results_version {self.results_version!r} must contain "
-                                 f"'rep{self.repetition}' (one set of results files per repetition)")
         # WEATHER_SEED (results/seeds.json): the weather-error seed of this repetition, drawn at
         # random once (forecasting/draw_seeds.py); otherwise 42 + REPETITION_SEED_STEP * repetition
         if os.environ.get("WEATHER_SEED"):
@@ -217,11 +160,6 @@ class ForecastConfig:
                                  f"contain '{self.train_hours}h' (own results files)")
         if self.experiment_name is None:
             self.experiment_name = f"{self.dataset_name}_{self.results_version}"
-
-    @property
-    def log_run_info(self) -> bool:
-        """Write the run-information columns (weather fingerprint, history, seed)."""
-        return self.protocol == "paper1r"
 
     @property
     def scale_hours(self) -> int:

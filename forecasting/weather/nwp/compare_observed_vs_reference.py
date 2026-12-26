@@ -11,7 +11,6 @@ For 2025 (the evaluation year), per city and variable: mean absolute difference 
   (a) observed vs reference (both differences: model selection and place)
   (b) observed vs era5_seamless at the observed point (model selection only)
 next to the size of the simulated forecast errors at 24 h (results/data_numbers/weather_errors.csv).
-If (a) is small against the forecast errors, measuring the errors against the reference is harmless.
 
 Needs internet (Open-Meteo, no key). Run from the repository root (about a minute):
     python forecasting/weather/nwp/compare_observed_vs_reference.py

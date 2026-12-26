@@ -1,5 +1,5 @@
 """
-Display names of the models in the figures and tables .
+Display names of the models in the figures and tables.
 
 Rule: model name + suffix for the covariate set; no suffix = all covariates.
   _WO  weather only            (scenario S2)

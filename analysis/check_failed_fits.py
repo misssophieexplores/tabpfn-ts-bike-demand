@@ -1,14 +1,14 @@
 """Failed fits of ARIMA and SARIMAX (rule in forecasting/models/statistical.py, guarded_forecast), checked on
 the hourly forecasts files: per model, city, scenario and horizon, the windows whose forecast is not finite or
-exceeds FAILED_FIT_FACTOR x the largest demand of the 2,184-h lookback window ("would fail"), and the windows
-whose forecast equals the weekly Seasonal Naive forecast exactly ("fallback used").
-Before the rerun with the rule: "would fail" lists the windows the rule changes. After it: "would fail" is 0
-and "fallback used" counts them.
+exceeds FAILED_FIT_FACTOR x the largest demand of the lookback window ("would fail"), and the windows
+whose forecast equals the weekly seasonal naive forecast ("fallback used": inferred from the forecasts, not logged).
+With the rule applied, "would fail" is 0.
 
   python analysis/check_failed_fits.py --results results --version statistical_2184h_rep0
   python analysis/check_failed_fits.py --results results --version 'statistical_*'
   (a pattern checks every matching results file; the table then has one block per file). It needs the full
-  hourly forecasts (not shipped: the shipped forecasts files hold only the folds with hours not scored).
+  hourly forecasts. The shipped forecasts files hold only the windows that load_results.py rescores: those with
+  the London outage or the repeated clock hour of autumn 2025.
 """
 import argparse
 import os

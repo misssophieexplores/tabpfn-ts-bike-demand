@@ -20,10 +20,6 @@ def train_loss() -> str:
     return v
 
 
-def xgb_objective() -> str:
-    return _XGB[train_loss()][0]
-
-
 def xgb_loss_params() -> dict:
     """{'objective', 'eval_metric'} of every XGBoost model and its tuning."""
     obj, metric = _XGB[train_loss()]

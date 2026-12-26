@@ -1,20 +1,13 @@
 #!/bin/bash
-# Every number, table and figure of the paper, in one run (a few minutes).
+# Tables, figures and other numbers of the paper from the results of all model groups (a few minutes).
 #   bash analysis/run_all.sh <results folder> <output folder>
 #   e.g. bash analysis/run_all.sh results paper_check
-# Output folder:
-#   tables/report.md                 all result numbers of the text (research-question comparisons, MASE, CIs)
-#   tables/*.csv, tables/tex/        the result tables (CSV and LaTeX rows)
-#   figures/*.pdf                    the figures; figures/figure_numbers.csv: every number shown in them
-#   ci_checks/                       block lengths 1/2/4/8 weeks and Bonferroni intervals
-#   core/                            repetition spread, lag-1 check, calendar-encoding check (report.md, *.csv)
-# Written into the repository (fixed places):
-#   results/paper/effort.csv, effort_rows.tex                 runtimes and tuning times
-#   results/paper/hyperparameters_*_rows.tex                          hyperparameter tables
-#   results/weather_validation/report.md, table_weather_validation_rows.tex, scale_factor_tqw.csv
-#                                                                          simulated vs real weather errors (1.08)
-#   results/data_numbers/report.md                                    numbers not from the runs (weather
-#                                                                          errors, outage, climate, demand)
+# Output folder: core/, tables/, figures/, ci_checks/. tables/report.md has the result numbers of the text,
+# figures/figure_numbers.csv every number shown in the figures (except fig_datasets). Reference copies: results/paper/ (README.md there).
+# Overwritten in the repository:
+#   results/paper/       effort.csv, effort_rows.tex, hyperparameters_*_rows.tex
+#   results/data_numbers/
+#   results/weather_validation/       only if the data files have visibility; otherwise the saved files stay
 set -e
 cd "$(dirname "$0")/.."
 RES="${1:?results folder}"; OUT="${2:?output folder}"
@@ -32,7 +25,9 @@ echo "7/7 other numbers";   $PY analysis/data_numbers.py
 # The weather validation needs visibility (visibility_km), which the shipped data files do not have.
 VIS=1; for f in data/*_2024_2025_BikeData.csv; do head -1 "$f" | grep -q visibility_km || VIS=0; done
 if [ "$VIS" = 1 ]; then
-    echo "weather validation"; $PY forecasting/weather/nwp/compare_sim_vs_real.py && $PY forecasting/weather/nwp/scale_factor_real_vs_sim.py
+    echo "weather validation"
+    $PY forecasting/weather/nwp/compare_sim_vs_real.py
+    $PY forecasting/weather/nwp/scale_factor_real_vs_sim.py
 else
     echo "weather validation skipped: the data files have no visibility_km (docs/USAGE.md, Data); reference copy in results/weather_validation/"
 fi

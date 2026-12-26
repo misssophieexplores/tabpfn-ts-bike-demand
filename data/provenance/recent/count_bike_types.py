@@ -1,6 +1,5 @@
 """
 Which bike types do the trip records of 2024-2025 contain (e.g. electric bikes), and what share of the trips?
-For the paper (limitations): whether the rental counts include e-bike trips.
 
 Reads the raw trip files that build_recent_data.py downloaded (data/provenance/recent/raw/<city>/; no
 download). Per city, the column with the bike type, if the files have one:
@@ -38,7 +37,7 @@ def washington():
 def london():
     """Journeys counted once (the extracts overlap), and only those that start in 2024-2025: the extracts
     at the ends of the period also hold trips of December 2023 and January 2026. Same rules as
-    build_recent_data.counts_london, so the total equals the trips of the data file (17,823,393)."""
+    build_recent_data.counts_london, so the total equals the trips of the data file."""
     parts, col_used = [], None
     files = sorted((RAW / "london").glob("*JourneyDataExtract*.csv"))
     for path in files:

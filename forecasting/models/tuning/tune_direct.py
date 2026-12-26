@@ -156,8 +156,7 @@ def tune_direct(df: pd.DataFrame, config: ForecastConfig, city: str, scenario: s
 
     study = optuna.create_study(direction="minimize",
                                 sampler=optuna.samplers.TPESampler(seed=seed, multivariate=True))
-    # TUNE_TIMEOUT_H (default 42, as in the paper; 0 = no limit): stop starting new trials after that many hours, so that a study
-    # always ends (with its final validation) inside the 48-hour job limit; the number of trials actually
+    # TUNE_TIMEOUT_H (0 = no limit): no new trials after that many hours; the number of trials
     # run is recorded ("trials_completed").
     timeout_h = float(os.environ.get("TUNE_TIMEOUT_H", "42") or 0)
     study.optimize(objective, n_trials=trials, timeout=(timeout_h * 3600 if timeout_h > 0 else None))
